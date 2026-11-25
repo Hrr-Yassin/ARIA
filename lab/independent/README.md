@@ -11,7 +11,7 @@ I approve installing the laboratory images of manifest <sha256 printed by "lab.p
 ```
 
 `lab.py install --approve SHA256` refuses anything but the hash of the present `manifest.json`, pulls by
-platform digest, verifies each image's configuration digest, and starts nothing.
+platform digest, checks the digest of what arrived, and starts nothing.
 
 | Image | Platform digest (linux/amd64) | Compressed | Official source |
 |---|---|---|---|

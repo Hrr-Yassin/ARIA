@@ -111,16 +111,22 @@ class LaboratoryTests(unittest.TestCase):
 
     def test_isolation_is_verified_and_a_deviation_stops_the_application(self):
         class Fake(lab.Application):
-            def __init__(self, interfaces, routes, ports, egress):
-                self.answers, self.labels, self.enter = (interfaces, routes, ports, egress), ['x'], []
+            def __init__(self, interfaces, routes, ports, egress, lookup=2):
+                self.answers, self.labels, self.enter = (interfaces, routes, egress, lookup), ['x'], []
 
             def inside(self, *command, timeout=30):
                 from types import SimpleNamespace
-                interfaces, routes, _, egress = self.answers
-                return SimpleNamespace(stdout=interfaces if 'link' in command else routes, returncode=egress if command[0] == 'curl' else 0)
+                interfaces, routes, egress, lookup = self.answers
+                self.assert_nothing_public(command)
+                return SimpleNamespace(stdout=interfaces if 'link' in command else routes, returncode=egress if command[0] == 'curl' else lookup if 'get' in command else 0)
+
+            @staticmethod
+            def assert_nothing_public(command):
+                assert all('://' not in part or '192.0.2.1' in part for part in command), 'isolation must not be tested against a public address'
         good = ('1: lo: <LOOPBACK>', '', '', 7)
         for answers, ok in ((good, True), (('1: lo: <L>\n2: eth0: <B>', '', '', 7), False), (('1: lo: <L>', 'default via 10.0.0.1', '', 7), False),
-                            (('1: lo: <L>', '', '80/tcp -> 0.0.0.0:80', 7), False), (('1: lo: <L>', '', '', 0), False)):
+                            (('1: lo: <L>', '', '80/tcp -> 0.0.0.0:80', 7), False), (('1: lo: <L>', '', '', 0), False),
+                            (('1: lo: <L>', '', '', 28), False), (('1: lo: <L>', '', '', 7, 0), False)):
             with self.subTest(answers=answers), patch.object(lab, 'podman', return_value=answers[2]):
                 if ok:
                     Fake(*answers).verify_isolation()

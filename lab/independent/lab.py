@@ -94,9 +94,12 @@ class Application:
         names = sorted(line.split(': ')[1] for line in interfaces if ': ' in line)
         routes = self.inside('ip', 'route').stdout.strip()
         ports = ''.join(podman('port', label, check=False) for label in self.labels)
-        egress = self.inside('curl', '-s', '-o', '/dev/null', '-m', '3', 'http://1.1.1.1/').returncode
-        state = {'interfaces': names, 'routes': routes, 'published_ports': ports, 'egress_curl_exit': egress}
-        if names != ['lo'] or routes or ports or egress == 0:
+        # Neither check sends a packet, even if isolation were broken: a route lookup, and a
+        # documentation address (RFC 5737) that must fail at once for lack of a route, not time out.
+        lookup = self.inside('ip', 'route', 'get', '192.0.2.1').returncode
+        egress = self.inside('curl', '-s', '-o', '/dev/null', '-m', '3', 'http://192.0.2.1/').returncode
+        state = {'interfaces': names, 'routes': routes, 'published_ports': ports, 'route_lookup_exit': lookup, 'egress_curl_exit': egress}
+        if names != ['lo'] or routes or ports or lookup == 0 or egress != 7:
             raise RuntimeError(f'isolation is not as approved: {state}')
         self.isolation = state
         return state
