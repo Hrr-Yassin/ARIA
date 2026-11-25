@@ -36,7 +36,7 @@ def text(d: dict) -> str:
     lines = [
         '# Engineering report',
         '',
-        f"Commit `{environment['commit'][:10]}`{' with uncommitted changes' if environment['uncommitted_changes'] else ''}, baseline `{environment['baseline'][:10]}`, "
+        f"Commit `{environment['commit'][:10]}` (product fingerprint `{environment['product_fingerprint']}`){' with uncommitted changes' if environment['uncommitted_changes'] else ''}, baseline `{environment['baseline'][:10]}`, "
         f"measured {environment['time']} on {environment['machine']}, Python {environment['python']}, kernel {environment['kernel']}.",
         '',
         '## How to reproduce',
@@ -177,7 +177,8 @@ def text(d: dict) -> str:
         '',
         '## Regressions',
         '',
-        f"Offline suite: {'; '.join(d['suite']['summary'])}. Offline browser sandbox: exit {d['sandbox'].get('exit')}. Secret scan: {' '.join(d['secrets'].get('tail', [])[-1:])}.",
+        f"Offline suite: {'; '.join(d['suite']['summary'])}. SQL suites on a fresh PostgreSQL: {(d['sql_suites'].get('tail') or ['?'])[-1]}. Frontend contracts: "
+        f"{sum(code == 0 for code in d['frontend'].values())}/{len(d['frontend'])}. Offline browser sandbox: exit {d['sandbox'].get('exit')}. Secret scan: {' '.join(d['secrets'].get('tail', [])[-1:])}.",
         '',
         '## Limits, stated plainly',
         '',

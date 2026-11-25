@@ -163,6 +163,9 @@ def main(folder: Path) -> int:
     expect('deployment rehearsal', report['deployment_rehearsal'], raw['deployment_rehearsal']['checks'])
     expect('settlement rehearsal', report['settlement_rehearsal'], raw['settlement_rehearsal']['checks'])
     expect('mutations', report['mutations'], raw['mutations'])
+    for name in ('suite', 'sandbox', 'secrets', 'sql_suites'):
+        expect(f'{name} passed', raw[name].get('exit'), 0)
+    expect('frontend contracts passed', [code for code in raw['frontend'].values() if code], [])
     text = (folder / 'report.md').read_text()
     for label, number in (('baseline total', f"{sum(row['reached'] for row in rows['baseline'] if row['set'].startswith('mapping'))}/"
                                              f"{sum(row['labels'] for row in rows['baseline'] if row['set'].startswith('mapping'))}"),

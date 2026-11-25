@@ -50,8 +50,23 @@ def digest(path: Path) -> str:
 
 
 # ── Raw data ──────────────────────────────────────────────────────────────
+def product_fingerprint() -> str:
+    """As api.main computes it: identical when only documents, tests or tools differ."""
+    total = hashlib.sha256()
+    for directory in ('api', 'agents', 'memory', 'orchestrator', 'config', 'security', 'llm', 'migrations'):
+        for source in sorted((ROOT / directory).rglob('*.py')):
+            total.update(str(source.relative_to(ROOT)).encode())
+            total.update(source.read_bytes())
+    return total.hexdigest()[:16]
+
+
+def frontend() -> dict:
+    scripts = sorted(path.name for path in (ROOT / 'tests').glob('*.cjs'))
+    return {name: subprocess.run(['node', f'tests/{name}'], cwd=ROOT, capture_output=True, timeout=120).returncode for name in scripts}
+
+
 def environment() -> dict:
-    return {'commit': shell('git', 'rev-parse', 'HEAD'), 'uncommitted_changes': shell('git', 'status', '--porcelain') != '', 'baseline': shell('git', 'rev-parse', BASELINE),
+    return {'product_fingerprint': product_fingerprint(), 'commit': shell('git', 'rev-parse', 'HEAD'), 'uncommitted_changes': shell('git', 'status', '--porcelain') != '', 'baseline': shell('git', 'rev-parse', BASELINE),
             'python': platform.python_version(), 'kernel': platform.release(), 'machine': f'{os.cpu_count()} CPUs', 'curl': shell('curl', '--version').split('\n')[0][:40],
             'podman': shell('podman', '--version'), 'bubblewrap': shell('bwrap', '--version'), 'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'scenario_sha256': {name: digest(ROOT / 'evaluation' / f'{name}.py') for name in FROZEN},
@@ -132,7 +147,7 @@ PARTS = {
     'sandbox': lambda: module('unittest', 'integration.test_offline_browser', ARIA_OFFLINE_BROWSER='1'),
     'secrets': lambda: module('integration.secret_scan'),
     'authenticated': lambda: module('evaluation.http_differential_eval', '--set', 'all', '--output', '.local-lab/http-differential.json', output='.local-lab/http-differential.json'),
-    'collaboration': collaboration, 'mutations': mutations,
+    'collaboration': collaboration, 'mutations': mutations, 'frontend': frontend, 'sql_suites': lambda: module('integration.run_postgres_suites'),
     'soak_before': lambda: recorded('soak'), 'soak_after': lambda: recorded('soak-after'), 'soak_final': lambda: recorded('soak-final'),
     'pair_old': lambda: recorded('pair-old'), 'pair_new': lambda: recorded('pair-new'), 'soak_steady': lambda: recorded('soak-steady'),
     'ground_truth': lambda: json.loads((ROOT / 'lab' / 'independent' / 'ground_truth.json').read_text()),
@@ -281,7 +296,7 @@ def derive(raw: dict) -> dict:
                         'paired': paired(raw['pair_old'], raw['pair_new'])},
         'authenticated_analysis': {arm: {key: raw['authenticated']['arms'][arm][key] for key in ('tp', 'fp', 'fn', 'tn')} for arm in raw['authenticated']['arms']},
         'coordination_simulated': {arm: {**value['quality'], 'calls': value['cost']['specialist_calls']} for arm, value in raw['collaboration'].items() if 'quality' in value},
-        'mutations': raw['mutations'], 'ceiling': ceiling(raw['ground_truth']), 'suite': raw['suite'], 'sandbox': raw['sandbox'], 'secrets': raw['secrets'],
+        'mutations': raw['mutations'], 'ceiling': ceiling(raw['ground_truth']), 'suite': raw['suite'], 'sql_suites': raw['sql_suites'], 'frontend': raw['frontend'], 'sandbox': raw['sandbox'], 'secrets': raw['secrets'],
         'settlement_rehearsal': raw['settlement_rehearsal'].get('checks', raw['settlement_rehearsal']),
         'deployment_rehearsal': raw['deployment_rehearsal'].get('checks', raw['deployment_rehearsal'])}
 

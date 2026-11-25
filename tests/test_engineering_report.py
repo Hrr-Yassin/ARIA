@@ -37,7 +37,8 @@ def raw_data():
     corpus = {'references': 10, 'distinct_proposals': 5, 'refused_by_policy': 1, 'dispatchable': 4, 'judged_by_curl': 4, 'violations': 0, 'examples': []}
     quality = {'true_claims_retained': '2/2', 'false_claims_accepted': '0/2'}
     return {
-        'environment': {'commit': 'c' * 40, 'uncommitted_changes': False, 'baseline': 'b' * 40, 'time': 'now', 'machine': '1 CPU', 'python': '3.11', 'kernel': 'x',
+        'sql_suites': {'exit': 0, 'tail': ['all suites passed']}, 'frontend': {'x.cjs': 0},
+        'environment': {'product_fingerprint': 'f' * 16, 'commit': 'c' * 40, 'uncommitted_changes': False, 'baseline': 'b' * 40, 'time': 'now', 'machine': '1 CPU', 'python': '3.11', 'kernel': 'x',
                         'scenario_sha256': {name: hashlib.sha256((ROOT / 'evaluation' / f'{name}.py').read_bytes()).hexdigest() for name in generator.FROZEN},
                         'frozen_prefix_matches': {name: True for name in generator.FROZEN}},
         'comparison': {'baseline': mapping(1) + [row(name, 0, 0, (), [('a', '/x')]) for name in generator.FINDINGS], 'static': mapping(8), 'browser': mapping(9), 'findings': findings},
@@ -134,9 +135,12 @@ class CheckerTests(unittest.TestCase):
         raw = raw_data()
         raw['scope']['private_lab'] = {**raw['scope']['private_lab'], 'violations': 1}
         self.assertEqual(self.check(self.folder(raw)).returncode, 1)
-        raw = raw_data()
-        raw['secrets'] = {'failed': 'not run'}
-        self.assertEqual(self.check(self.folder(raw)).returncode, 1)
+        for part, damage in (('secrets', {'failed': 'not run'}), ('suite', {'exit': 1, 'summary': ['FAILED'], 'seconds': 1}), ('sql_suites', {'exit': 1, 'tail': ['FAILED x']}),
+                             ('frontend', {'x.cjs': 1}), ('sandbox', {'exit': 1, 'tail': []})):
+            raw = raw_data()
+            raw[part] = damage
+            with self.subTest(part=part):
+                self.assertEqual(self.check(self.folder(raw)).returncode, 1)
 
     def test_the_checker_imports_nothing_from_this_project(self):
         source = (ROOT / 'evaluation' / 'check_report.py').read_text()
