@@ -201,6 +201,32 @@ class StorageOutageTests(MappingCase):
         ae.AutonomousEngine._storage_interrupted(state)
         self.assertEqual((state.run_state, state.reason_code), ('blocked', 'knowledge_persist_failed'))
 
+    async def test_the_owners_stop_outlives_an_outage(self):
+        for run_state, stopped, paused, expected in (
+                ('planning', True, False, 'cancelled'), ('cancelling', True, False, 'cancelled'), ('executing', True, False, 'cancelled'),
+                ('planning', True, True, 'run_interrupted'), ('executing', True, True, 'worker_outcome_unreconciled'), ('planning', False, False, 'run_interrupted')):
+            with self.subTest(run_state=run_state, stopped=stopped, paused=paused):
+                state = ae.SessionRunState(SID, OWNER, 'web_mapping', '192.0.2.10', 'expert')
+                state.run_state, state.stop_requested, state.pause_requested, state.last_action_id = run_state, stopped, paused, 'unrecorded'
+                ae.AutonomousEngine._storage_interrupted(state)
+                self.assertEqual((state.run_state, state.reason_code), ('blocked', expected))
+
+    async def test_a_run_cancelled_during_an_outage_cannot_be_restored(self):
+        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
+            engine = await self.start()
+            trip = lab.backend.trip
+
+            def stop_then_trip(snapshot):
+                if trip(snapshot):
+                    engine._runs[SID].stop_requested = True
+                    return True
+                return False
+            lab.backend.trip = stop_then_trip
+            self.assertEqual((await self.finish(engine))['reason_code'], 'cancelled')
+            lab.backend.down = False
+            self.assertEqual((await engine.restore(SID, OWNER))['status'], 'rejected')
+            await engine.shutdown()
+
     def test_only_unreachable_storage_counts_as_an_outage(self):
         def chained(kind, cause):
             orig = Exception('adapted')

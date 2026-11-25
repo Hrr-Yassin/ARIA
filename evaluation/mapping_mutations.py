@@ -138,6 +138,8 @@ MUTATIONS += [  # Outage recovery: what must be saved, settled, left alone or re
     ('shutdown stops savers', ENGINE, '*(saving for _, saving in self._unsaved.values())]', ']'),
     ('an unrecorded request stays uncertain', ENGINE, 'if uncertain:', 'if False:'),
     ('a recorded request is not uncertain', ENGINE, 'and state.last_action_id not in state.evidence_job_ids', 'and True'),
+    ('the owner stop outlives an outage', ENGINE, 'if state.stop_requested and not state.pause_requested:\n            state.reason_code = "cancelled"', 'if False:\n            state.reason_code = "cancelled"'),
+    ('a pause is not a stop', ENGINE, 'if state.stop_requested and not state.pause_requested:\n            state.reason_code = "cancelled"', 'if state.stop_requested:\n            state.reason_code = "cancelled"'),
     ('a decided stop keeps its reason', ENGINE, 'if state.run_state in TERMINAL and state.reason_code:\n            return\n        uncertain', 'uncertain'),
     ('only outages are outages', ENGINE, 'return isinstance(exc, direct)', 'return True'),
     ('a wrapped shutdown is an outage', ENGINE, 'or isinstance(getattr(exc.orig, "__cause__", None), direct))', ')'),

@@ -713,7 +713,10 @@ class AutonomousEngine:
             return
         uncertain = state.run_state == "executing" and state.last_action_id not in state.evidence_job_ids
         state.run_state = "blocked"
-        if uncertain:
+        if state.stop_requested and not state.pause_requested:
+            state.reason_code = "cancelled"  # The owner's stop outlives the outage: nothing may resume it.
+            state.reason = "Run cancelled; inspect worker jobs for final cancellation status"
+        elif uncertain:
             state.reason_code = "worker_outcome_unreconciled"
             state.reason = "Durable storage became unavailable while a request was in flight; its outcome is not recorded."
         else:
