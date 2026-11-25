@@ -1045,3 +1045,12 @@ New sessions persist proposed caps of 100 provider calls, 100,000 reserved token
 - **Checks:** full offline suite 1025/1026 (the known pre-existing failure); Pyright clean on changed files.
 - **Unverified:** model-driven autonomy and the live collaboration comparison.
 
+
+## 2026-11-25 — Autonomous web mapping, confirmation and recovery
+
+- **Found:** the loop reached 10 of 91 labelled endpoints with a perfect planner because it stopped after one HTTP response and ended on the first failure; no run could start under an active program policy; a campaign could not exceed 12 steps.
+- **Implemented:** goal `web_mapping` with a receipt-derived frontier, run continuation, opt-in chained campaigns (`max_runs`, default 1), opt-in offline browser discovery, receipt interpretation, controlled confirmation and research-queue recording.
+- **Measured** (author-written loopback applications, frozen before the code, one clean run each): holdout 1 39/43, JavaScript holdout 37/40 with the browser (26/40 without, 7/40 before); candidates 10/12 with 0 false; confirmation precision 0.70 to 1.00, recall 7/7 to 6/7. On ARIA's own application, which was not written for this: 21 of 80 routes known after 40 steps (clean).
+- **Real services:** PostgreSQL 16.6, the worker HTTP service and SIGKILLed API processes; 0 requests repeated except the one whose outcome was unknown. The container and the human were simulated.
+- **Not done:** deployment, commit, any lab target, authenticated or multi-identity work, real model calls (blocked: `unknown_usage` and `model_tariff_invalid`, 0 calls).
+- See [docs/autonomous-mapping.md](docs/autonomous-mapping.md).
