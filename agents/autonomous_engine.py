@@ -28,6 +28,7 @@ import asyncio
 import hmac
 import json
 import math
+import shlex
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -128,8 +129,24 @@ def _campaign_supervisor_token(value) -> str:
     return value
 
 
+SUPPORTED_GOALS = frozenset({"discovery", "http_check", "web_mapping"})
+MAPPING_GOAL = "web_mapping"
+# curl exits that say something about the target; anything else may be a worker fault.
+# 1 and 8 are what a non-HTTP service produces (a banner instead of a response).
+TARGET_FAILURE_EXITS = frozenset({1, 7, 8, 16, 18, 28, 35, 52, 55, 56, 60, 61, 92})
+MAX_CONSECUTIVE_TARGET_FAILURES = 5
+# Receipts of earlier mapping runs stay usable this long; older pages are requested again.
+PRIOR_EVIDENCE_SECONDS = 7 * 86400
+MAX_PRIOR_RECEIPTS = 300
+MAX_BROWSER_RENDERS = 12
+MAX_RENDER_CHARACTERS = 4_000_000
+MAX_RECORDED_CANDIDATES = 12
+
+
 def required_observations(goal: str) -> tuple[str, ...]:
     """Measurable observations needed to complete a supported goal."""
+    if goal == MAPPING_GOAL:
+        return ("http_response",)
     if goal == "discovery":
         return ("port_discovery", "http_response")
     if goal == "http_check":
@@ -145,6 +162,11 @@ def command_was_executed(state: "SessionRunState", command: str) -> bool:
 
 def completion_criteria_text(goal: str) -> str:
     required = required_observations(goal)
+    if goal == MAPPING_GOAL:
+        return ("Completion requires durable worker receipts for http_response, from this run or verified "
+                "receipts of earlier mapping runs under the same scope, and an exhausted frontier: every "
+                "in-scope GET reference found in them was requested, sampled, or left with a recorded "
+                "reason. A map is unverified and is not a finding.")
     if required:
         return ("Completion requires durable current-run worker receipts for: "
                 + ", ".join(required)
@@ -161,6 +183,9 @@ def observation_completion(state: "SessionRunState") -> dict:
     satisfied = [observation for observation in required
                  if any(isinstance(job_id, str) and job_id
                         for job_id in recorded.get(observation, []))]
+    if (state.goal == MAPPING_GOAL and state.frontier is not None
+            and state.frontier.prior_receipts and not satisfied):
+        satisfied = list(required)
     missing = [observation for observation in required if observation not in satisfied]
     return {
         "required": list(required),
@@ -169,7 +194,10 @@ def observation_completion(state: "SessionRunState") -> dict:
         "completed_observations": list(state.completed_observations),
         "evidence_job_ids": list(state.evidence_job_ids),
         "basis": "durable_worker_receipts",
-        "complete": bool(required) and not missing,
+        "complete": bool(required) and not missing and (
+            state.goal != MAPPING_GOAL
+            or (state.frontier is not None and state.frontier.complete)
+            or state.run_state == "completed"),
     }
 
 
@@ -283,6 +311,17 @@ class SessionRunState:
     campaign_supervisor_token: str = field(default="", repr=False)
     specialist_phase_done: bool = False
     specialist_investigation_ids: list = field(default_factory=list)
+    # web_mapping: rebuilt from verified receipts, never trusted from a checkpoint.
+    frontier: Any = field(default=None, repr=False)
+    frontier_jobs: set = field(default_factory=set, repr=False)
+    frontier_proposal: str = field(default="", repr=False)
+    # Commands that were dispatched or declined without usable evidence; never repeated.
+    settled_command_hashes: list = field(default_factory=list)
+    consecutive_target_failures: int = 0
+    browser_renders: int = 0
+    candidate_cache: Any = field(default=None, repr=False)
+    candidate_record: dict = field(default_factory=dict, repr=False)
+    last_exit_code: Optional[int] = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -338,7 +377,21 @@ class AutonomousEngine:
                     campaign_supervisor_token: str = "") -> dict:
         """Create a run state and kick off the loop in a background task."""
         context = await execution_authorization._context(user_id, session_id)
-        execution_authorization._validate("searchsploit scope-check", context)
+        if goal == MAPPING_GOAL:
+            # Check the real first commands: a reviewed program policy permits only bounded
+            # HTTP and always rejected the synthetic lookup below, so it could never start.
+            from orchestrator.investigation_frontier import command_for, starts_for
+            permitted = False
+            for url in starts_for(target, context["scope"]):
+                try:
+                    execution_authorization._validate(command_for(url), context)
+                    permitted = True
+                except HTTPException:
+                    continue
+            if not permitted:
+                raise HTTPException(403, "No mapping start URL is permitted by engagement policy")
+        else:
+            execution_authorization._validate("searchsploit scope-check", context)
         if session_id in self._runs and self._runs[session_id].active:
             return {"status": "already_running",
                     "run_id": self._runs[session_id].run_id,
@@ -367,9 +420,9 @@ class AutonomousEngine:
                 campaign_supervisor_token),
         )
         state.risk_threshold = "green_only" if "green_only" in {settings.AUTO_RISK_THRESHOLD,auto_risk_threshold} else "green_orange" if settings.AUTO_RISK_THRESHOLD=="green_orange" and auto_risk_threshold in {None,"green_orange"} else "manual"
-        if goal not in {"discovery", "http_check"}:
+        if goal not in SUPPORTED_GOALS:
             state.run_state, state.reason_code = "blocked", "unsupported_goal"
-            state.reason = "This worker supports discovery and HTTP checks. Verified access capabilities are unavailable; the requested goal was preserved."
+            state.reason = "This worker supports discovery, HTTP checks and web mapping. Verified access capabilities are unavailable; the requested goal was preserved."
             state.active = False
         else:
             try:
@@ -386,7 +439,7 @@ class AutonomousEngine:
             except Exception:
                 state.run_state, state.reason_code = "blocked", "worker_unavailable"
                 state.reason, state.active = "Worker capability discovery failed", False
-        if state.active:
+        if state.active and goal != MAPPING_GOAL:  # Mapping makes no model call.
             from llm.pool_manager import pool_manager
             preflight = await pool_manager.planner_preflight(user_id, session_id)
             if not preflight['ready']:
@@ -539,7 +592,7 @@ class AutonomousEngine:
             "completion_criteria": completion_criteria_text(state.goal),
             "completion": observation_completion(state),
             "required_observations": list(required_observations(state.goal)),
-            "required_capabilities": ["nmap", "curl"] if state.goal == "discovery" else ["curl"] if state.goal == "http_check" else ["verified_access"],
+            "required_capabilities": ["nmap", "curl"] if state.goal == "discovery" else ["curl"] if state.goal in SUPPORTED_GOALS else ["verified_access"],
             "capabilities": {
                 "tools": list(state.capabilities.get("tools") or []),
                 'typed_adapters': {key: value for key, value in
@@ -562,6 +615,10 @@ class AutonomousEngine:
             "remaining_model_calls": max(0, self.MAX_MODEL_CALLS - state.model_calls),
             "executed_commands": list(state.executed_commands),
             "executed_command_hashes": list(state.executed_command_hashes),
+            "settled_command_hashes": list(state.settled_command_hashes),
+            "surface": state.frontier.surface() if state.frontier is not None else None,
+            "candidates": self._mapping_candidates(state),
+            "candidate_record": dict(state.candidate_record),
             "last_action_id": state.last_action_id,
             "last_action_command": state.last_action_command,
             "current_phase": state.current_phase,
@@ -773,7 +830,7 @@ class AutonomousEngine:
                 "Checkpoint specialist investigation identity is invalid")
 
         goal = checkpoint["goal"]
-        if goal not in {"discovery", "http_check"}:
+        if goal not in SUPPORTED_GOALS:
             raise CheckpointStateError("Checkpoint goal is not supported")
         if tuple(checkpoint["required_observations"]) != required_observations(goal):
             raise CheckpointIntegrityError(
@@ -884,6 +941,7 @@ class AutonomousEngine:
                                  checkpoint["observation_job_ids"].items()},
             executed_commands=list(checkpoint["executed_commands"]),
             executed_command_hashes=list(checkpoint["executed_command_hashes"]),
+            settled_command_hashes=list(checkpoint.get("settled_command_hashes", [])),
             model_calls=checkpoint["model_calls"],
             risk_threshold=checkpoint["risk_threshold"],
             current_phase=checkpoint["current_phase"],
@@ -1019,6 +1077,13 @@ class AutonomousEngine:
                     state.run_state, state.reason_code = 'blocked', 'worker_epoch_changed'
                     state.reason = 'Worker execution authorization was invalidated; reconcile worker jobs before continuing.'
                     break
+                if state.goal == MAPPING_GOAL:
+                    if not hmac.compare_digest(str(context.get("scope_digest") or ""), state.scope_digest):
+                        # Otherwise every remaining reference would look denied and the map complete.
+                        state.run_state, state.reason_code = "blocked", "scope_changed"
+                        state.reason = "Engagement scope changed; mapping stopped and collected evidence was retained."
+                        break
+                    await self._sync_frontier(state, context["scope"])
                 # 1) Check if goal achieved
                 achieved, reason = await self._check_goal_achieved(state)
                 if achieved and state.successful_steps:
@@ -1034,6 +1099,11 @@ class AutonomousEngine:
                 state.run_state = "planning"
                 await self._persist(state)
                 next_step = await self._plan_next_step(state)
+                if not next_step and (state.goal == MAPPING_GOAL and state.frontier.complete
+                                      and (state.successful_steps or state.frontier.prior_receipts)
+                                      and not state.reason_code):
+                    await self._finalize_observations(state, "No authorized web reference remains to request.")
+                    break
                 if not next_step:
                     state.run_state = "blocked"
                     state.reason_code = state.reason_code or "no_executable_proposal"
@@ -1217,6 +1287,12 @@ class AutonomousEngine:
                         break
 
                 output_preview = (stdout or stderr or "")[:300].replace("\n", " ")
+                if state.goal == MAPPING_GOAL:
+                    # Pages may hold personal data; the receipt keeps them, logs and events do not.
+                    from orchestrator.investigation_frontier import parse_response
+                    parsed = parse_response(stdout) if success else None
+                    output_preview = (f"HTTP {parsed.status} {parsed.kind}, {len(parsed.body)} characters" if parsed
+                                      else f"No usable response (exit {state.last_exit_code})")
                 await self._emit(state, AutoActivityEvent(
                     step=state.steps_taken,
                     action=f"{'✓' if success else '✗'} {tool} "
@@ -1244,18 +1320,43 @@ class AutonomousEngine:
                     human_decision=decision if not auto_ok else "none",
                 )
 
+                if state.goal == MAPPING_GOAL:
+                    proposed, state.frontier_proposal = state.frontier_proposal, ""
+                    executed = command_digest(command)
+                    for digest in {command_digest(proposed) if proposed else "", "" if success else executed}:
+                        # A failed request, or one the owner replaced, is settled: never dispatched again.
+                        if (digest and digest not in state.settled_command_hashes
+                                and digest not in state.executed_command_hashes):
+                            state.settled_command_hashes.append(digest)
+                    state.consecutive_target_failures = 0 if success else state.consecutive_target_failures + 1
+                    if (not success and state.reason_code == "worker_exit_nonzero"
+                            and state.last_exit_code in TARGET_FAILURE_EXITS):
+                        if state.consecutive_target_failures >= MAX_CONSECUTIVE_TARGET_FAILURES:
+                            state.run_state, state.reason_code = "blocked", "target_unreachable"
+                            state.reason = ("Consecutive requests failed at the target; mapping stopped and "
+                                            "collected evidence was retained.")
+                            break
+                        # One unreachable page is evidence about that page, not a reason to abandon the rest.
+                        state.run_state, state.reason_code, state.reason = "planning", "", ""
+                        state.failure_detail = ""
+                        await self._persist(state)
+                        await self._pace(state, context.get("scope") or {})
+                        continue
                 if not success:
                     break
                 completion = observation_completion(state)
-                if completion["complete"]:
+                if state.goal != MAPPING_GOAL and completion["complete"]:
                     await self._finalize_observations(state,
                         "Required observations completed with durable worker receipts: "
                         + ", ".join(completion["satisfied"]))
                     break
                 # Rate-limit between steps
-                await asyncio.sleep(self.STEP_DELAY)
+                await self._pace(state, context.get("scope") or {})
 
             # Loop ended
+            if (state.goal == MAPPING_GOAL and state.steps_taken >= state.max_steps and not state.stop_requested
+                    and state.run_state not in TERMINAL and state.frontier is not None):
+                await self._record_candidates(state)
             if state.steps_taken >= state.max_steps and state.run_state != "completed":
                 state.run_state = "blocked"
                 state.reason_code = state.reason_code or "step_budget_exhausted"
@@ -1330,7 +1431,8 @@ class AutonomousEngine:
         """Apply identical completion gates after execution and restart recovery."""
         if self._finalization_stopped(state):
             return
-        if (state.capabilities.get('typed_adapters', {}).get('httpx.http.probe.v1') == 1
+        if (state.goal != MAPPING_GOAL
+                and state.capabilities.get('typed_adapters', {}).get('httpx.http.probe.v1') == 1
                 and set(state.reviewed_evidence_job_ids) != set(state.evidence_job_ids)):
             await self._review_investigation(state)
             state.reviewed_evidence_job_ids = list(state.evidence_job_ids)
@@ -1338,10 +1440,13 @@ class AutonomousEngine:
             await self._persist(state)
         if self._finalization_stopped(state):
             return
-        if not await self._run_specialist_phase_guarded(state):
+        # Mapping is deterministic: model availability must not decide whether it can finish.
+        if state.goal != MAPPING_GOAL and not await self._run_specialist_phase_guarded(state):
             return
         if self._finalization_stopped(state):
             return
+        if state.goal == MAPPING_GOAL:
+            await self._record_candidates(state)
         state.run_state = "completed"
         state.reason_code = "required_observations_completed"
         state.reason = reason
@@ -1370,6 +1475,8 @@ class AutonomousEngine:
         Ask the orchestrator agent for the next single best action.
         Imports are deferred to avoid import cycles.
         """
+        if state.goal == MAPPING_GOAL:
+            return await self._plan_mapping_step(state)
         from agents.orchestrator_agent import orchestrator_agent  # noqa: PLC0415
 
         open_ports = []
@@ -1406,6 +1513,259 @@ class AutonomousEngine:
                 state.reason_code, state.reason = '', ''
         state.reason_code = state.reason_code or "invalid_planner_output"
         state.reason = state.reason or "Planner could not produce a supported proposal after two corrective attempts: " + "; ".join(feedback[-3:])
+        return None
+
+    async def _pace(self, state: SessionRunState, scope: dict) -> None:
+        """Wait between steps, never faster than a reviewed program allows."""
+        delay = self.STEP_DELAY
+        policy = scope.get("program_policy") if isinstance(scope, dict) else None
+        if isinstance(policy, dict):
+            # The worker and the job ledger measure the interval separately; leave a margin.
+            delay = max(delay, float(policy["rules"]["min_interval_seconds"]) + 0.25)
+        deadline = time.monotonic() + delay
+        while not state.stop_requested and (remaining := deadline - time.monotonic()) > 0:
+            await asyncio.sleep(min(remaining, 1.0))
+
+    async def _sync_frontier(self, state: SessionRunState, scope: dict) -> None:
+        """Bring the frontier up to date from verified receipts; identical live and after a restart."""
+        from orchestrator.investigation_frontier import Frontier, command_for, parse_response, role_of, starts_for
+        from orchestrator.receipt_interpretation import outstanding
+        if state.frontier is None:
+            state.frontier = Frontier(starts_for(state.target, scope))
+            state.frontier_jobs = set()
+            await self._absorb_prior_receipts(state)
+        for job_id in state.evidence_job_ids:
+            if job_id in state.frontier_jobs:
+                continue
+            proposal = await execution_authorization.store.get(job_id)
+            if (proposal is None or proposal.session_id != state.session_id
+                    or command_digest(proposal.command) not in state.executed_command_hashes):
+                raise HTTPException(409, "Mapping evidence is not bound to this run")
+            target, stdout = await self._mapping_receipt(state, job_id, proposal.command)
+            role = role_of(proposal.command, target) if target else None
+            if role in {"repeat", "control"}:
+                state.frontier.record_confirmation(role, target, job_id, parse_response(stdout))
+            elif role == "map":
+                state.frontier.record(target, job_id, parse_response(stdout))
+            # Any other command was written by a person and may carry credentials or another method:
+            # it stays evidence, but it must not be read as what an anonymous visitor sees.
+            state.frontier_jobs.add(job_id)
+        for candidate in state.frontier.ranked():
+            if command_digest(command_for(candidate.url)) in state.settled_command_hashes:
+                state.frontier.fail(candidate.url)
+        if settings.BROWSER_DISCOVERY_ENABLED and state.active and not state.stop_requested:
+            await self._render_captured_pages(state)
+        state.frontier.pending = []
+        for role, url in outstanding(state.frontier):
+            if command_digest(command_for(url, role)) in state.settled_command_hashes:
+                state.frontier.unconfirmable.add((role, url))  # it failed or the owner replaced it
+        state.frontier.pending = outstanding(state.frontier)
+
+    async def _mapping_receipt(self, state: SessionRunState, job_id: str, command: str) -> tuple[str, str]:
+        """Target URL and output of one job, after the durable receipt check."""
+        job = await worker_jobs.store.get(job_id)
+        if not job or job.get("session_id") != state.session_id:
+            raise HTTPException(409, "Mapping evidence belongs to another engagement")
+        snapshot = await worker_jobs.client.status(job)
+        await worker_jobs.verify_receipt(state.user_id, state.session_id, job_id,
+            snapshot["stdout"], snapshot["stderr"], snapshot["exit_code"])
+        target = next((item for item in shlex.split(command) if "://" in item), "")
+        return target, snapshot["stdout"]
+
+    async def _absorb_prior_receipts(self, state: SessionRunState) -> None:
+        """Continue where earlier mapping runs of this engagement stopped.
+
+        The knowledge ledger already binds each observation to this owner and the current
+        scope and checks its receipt. Only exact mapping commands count, so a response is
+        always a complete GET. An unreadable old receipt is skipped: its page is requested again.
+        """
+        from orchestrator.investigation_frontier import parse_response, role_of
+        try:
+            restored = await knowledge_store.restore(state.session_id, state.owner_id or state.user_id)
+            runs = restored.get("job_runs") or {}
+            observed = {job_id for job_id, name in (restored.get("job_observations") or {}).items()
+                        if name == "http_response" and runs.get(job_id) != state.run_id}
+            jobs = await worker_jobs.store.list(state.session_id)
+        except Exception as exc:  # noqa: BLE001 - durable context is fail-closed.
+            log.warning("mapping history unavailable", session=state.session_id, error=type(exc).__name__)
+            raise HTTPException(503, "Durable mapping evidence is unavailable") from None
+        def created(job: dict) -> float:
+            value = job.get("created_at")
+            return float(value) if type(value) in (int, float) and math.isfinite(value) else 0.0
+        recent = [job for job in jobs if isinstance(job, dict) and job.get("job_id") not in state.evidence_job_ids
+                  and created(job) >= time.time() - PRIOR_EVIDENCE_SECONDS]
+        recent.sort(key=lambda job: (created(job), str(job.get("job_id"))))
+        for job in recent[-MAX_PRIOR_RECEIPTS:]:
+            if state.stop_requested:
+                return
+            job_id = job.get("job_id")
+            failed = job.get("state") == "failed" and job.get("exit_code") in TARGET_FAILURE_EXITS
+            if job_id not in observed and not failed:
+                continue
+            proposal = await execution_authorization.store.get(job_id)
+            if proposal is None or proposal.session_id != state.session_id:
+                continue
+            target = next((item for item in shlex.split(proposal.command) if "://" in item), "")
+            role = role_of(proposal.command, target) if target else None
+            if role is None or state.frontier.key_for(target) is None:
+                continue
+            if failed:
+                if role == "map":
+                    state.frontier.failed_before(target)
+                continue
+            try:
+                _, stdout = await self._mapping_receipt(state, job_id, proposal.command)
+            except Exception as exc:  # noqa: BLE001 - optional evidence.
+                log.info("prior mapping receipt skipped", session=state.session_id, error=type(exc).__name__)
+                continue
+            if role == "map":
+                state.frontier.record(target, job_id, parse_response(stdout))
+            else:
+                state.frontier.record_confirmation(role, target, job_id, parse_response(stdout))
+            state.frontier.prior_receipts += 1
+
+    @staticmethod
+    def _mapping_candidates(state: SessionRunState) -> list[dict]:
+        """What a tester should confirm, recomputed only when receipts change."""
+        if state.frontier is None:
+            return []
+        from orchestrator.receipt_interpretation import interpret
+        version = (state.frontier.version, len(state.frontier.skipped), len(state.frontier.unconfirmable))
+        if state.candidate_cache is None or state.candidate_cache[0] != version:
+            state.candidate_cache = (version, [item.to_dict() for item in interpret(state.frontier)])
+        return state.candidate_cache[1]
+
+    async def _record_candidates(self, state: SessionRunState) -> None:
+        """Hand candidates to the owner's research queue through the reasoning supervisor.
+
+        Receipt facts enter the reasoning ledger, so later claims can be contradicted by them.
+        Candidates stay unverified. An unavailable ledger never changes the mapping outcome,
+        but the status says that nothing was recorded.
+        """
+        from orchestrator.receipt_interpretation import REJECTED_OUTCOMES
+        # A candidate still waiting for its control is recorded by the run that decides it.
+        candidates = [item for item in self._mapping_candidates(state)
+                      if item["confirmation"] != "pending" and item["confirmation"] not in REJECTED_OUTCOMES][:MAX_RECORDED_CANDIDATES]
+        if not candidates:
+            return
+        from memory.investigation_state import canonical_worker_evidence, investigation_state
+        from memory.research import research_store
+        from orchestrator.reasoning import CycleInput, ProposedHypothesis, supervise
+        owner = state.owner_id or state.user_id
+        cited = sorted({job_id for item in candidates for job_id in (*item["job_ids"], *item["confirmation_job_ids"])})
+        try:
+            canonical = await canonical_worker_evidence(state.session_id, owner, cited)
+            evidence = [{"job_id": canonical[job_id], "output": [state.frontier.facts[job_id]]}
+                        for job_id in cited if job_id in state.frontier.facts]
+            cycle = "mapping:" + command_digest(json.dumps([state.scope_digest, cited]))
+            reasoning, _ = await investigation_state.advance(state.session_id, owner, cycle, CycleInput(
+                evidence=evidence, interpretations=[], hypotheses=[], available_follow_ups={}, run_id=state.run_id))
+            observed = {item["evidence_ref"] for item in reasoning["observations"].values() if not item.get("superseded")}
+            accepted, rejected = [], []
+            for item in candidates:
+                references = [canonical[job_id] for job_id in (*item["job_ids"], *item["confirmation_job_ids"])]
+                allowed, challenges, confidence = supervise(ProposedHypothesis(
+                    description=item["claim"], evidence_job_ids=references, validation_criterion=item["confirm"][:240],
+                    alternative_explanations=item["alternatives"], confidence=item["confidence"]),
+                    set(canonical.values()), observed, reasoning)
+                if allowed:
+                    accepted.append({**item, "evidence": references, "confidence": confidence})
+                else:
+                    rejected.append({"claim": item["claim"], "challenges": challenges})
+            ids = await research_store.ingest_candidates(state.session_id, owner, state.scope_digest, accepted)
+        except Exception as exc:  # noqa: BLE001 - optional projection; the map itself is durable.
+            state.candidate_record = {"status": "unavailable", "recorded": 0}
+            log.warning("mapping candidates not recorded", session=state.session_id, error=type(exc).__name__)
+            return
+        state.candidate_record = {"status": "recorded", "recorded": len(ids), "rejected_by_supervisor": rejected[:10],
+                                  "hypothesis_ids": ids, "verification": "unverified"}
+        await self._emit(state, AutoActivityEvent(
+            type="mapping_candidates", step=state.steps_taken, status="done", tool="interpreter", risk_color="green",
+            action=(f"{len(ids)} unverified candidate(s) proposed for research: "
+                    + ", ".join(sorted({i["category"].replace("_", " ") for i in accepted}))), extra={"categories": sorted({i["category"] for i in accepted})}))
+        await self._write_decision_log(
+            state, decision_type="mapping_candidates", reasoning="Deterministic interpretation of verified receipts",
+            action_taken="Proposed unverified candidates; nothing was dispatched", risk_color="info",
+            observation=json.dumps([{"category": i["category"], "endpoint": i["endpoint"], "signals": i["signals"],
+                                     "evidence_job_ids": i["job_ids"]} for i in accepted])[:4000])
+
+    async def _render_captured_pages(self, state: SessionRunState) -> None:
+        """Learn what captured pages would request at runtime, without any network."""
+        from orchestrator.browser_discovery import BrowserUnavailable, observe
+        pages = state.frontier.renderable()[:max(0, min(4, MAX_BROWSER_RENDERS - state.browser_renders))]
+        if not pages:
+            return
+        responses, size = {}, 0
+        for key in state.frontier.render_order(pages):
+            response = state.frontier.responses[key][1]
+            size += len(response.body)
+            if size > MAX_RENDER_CHARACTERS:
+                break
+            responses[key] = {"status": response.status, "body": response.body,
+                              "headers": {name: values[-1] for name, values in response.headers.items()}}
+        try:
+            result = await observe(pages, responses)
+        except BrowserUnavailable as exc:
+            # Optional evidence: mapping continues from receipts alone, and says so.
+            state.browser_renders = MAX_BROWSER_RENDERS
+            state.frontier.browser = {**state.frontier.browser, "status": "unavailable", "reason": exc.code}
+            log.warning("browser discovery unavailable", session=state.session_id, reason=exc.code)
+            return
+        state.browser_renders += len(pages)
+        gained = sum(state.frontier.observe(page, [item for item in result["attempts"] if item["page"] == page])
+                     for page in pages)
+        previous = state.frontier.browser
+        state.frontier.browser = {
+            "status": "observed", "engine": result["engine"], "basis": "offline_receipt_replay",
+            "renders": state.browser_renders, "new_references": previous.get("new_references", 0) + gained,
+            "observed_requests": previous.get("observed_requests", 0) + len(result["attempts"]), "sent_requests": 0}
+        await self._emit(state, AutoActivityEvent(
+            step=state.steps_taken, action=f"Rendered {len(pages)} captured page(s) offline; {gained} new reference(s)",
+            tool="offline-browser", risk_color="green", status="done",
+            extra={"pages": result["pages"], "requests_sent": 0}))
+
+    async def _plan_mapping_step(self, state: SessionRunState) -> Optional[dict]:
+        """Choose the most informative remaining reference. Deterministic: no model call."""
+        from orchestrator.investigation_frontier import command_for
+        from orchestrator.worker_preflight import worker_preflight
+        from security_tools.restrictions import CapabilityBlocked, check_capability
+        from worker.policy import validate_worker_command
+        scope = (await execution_authorization._context(state.user_id, state.session_id))["scope"]
+        for candidate in state.frontier.ranked():
+            try:
+                checked = validate_worker_command(command_for(candidate.url), scope)
+                check_capability(checked.command, scope)
+                if command_was_executed(state, checked.command):
+                    state.frontier.fail(candidate.url, "done")
+                    continue
+                admission = worker_preflight(checked.command, scope, state.capabilities)
+                if admission["status"] == "blocked":
+                    state.frontier.fail(candidate.url, "denied")
+                    continue
+            except (ValueError, TypeError, CapabilityBlocked):
+                state.frontier.fail(candidate.url, "denied")  # Outside policy: never dispatched.
+                continue
+            state.frontier_proposal = checked.command
+            return {"command": checked.command, "tool": checked.tool, "risk_color": checked.risk,
+                    "phase": "recon", "purpose": f"Request {candidate.template} (found by {candidate.source})"[:200],
+                    "worker_preflight": admission}
+        for role, url in list(state.frontier.pending):
+            # The map is finished: test the strongest candidates instead of only listing them.
+            state.frontier.pending.remove((role, url))
+            try:
+                checked = validate_worker_command(command_for(url, role), scope)
+                check_capability(checked.command, scope)
+                admission = worker_preflight(checked.command, scope, state.capabilities)
+                if admission["status"] == "blocked" or command_was_executed(state, checked.command):
+                    raise ValueError("Confirmation cannot be requested")
+            except (ValueError, TypeError, CapabilityBlocked):
+                state.frontier.unconfirmable.add((role, url))
+                continue
+            state.frontier_proposal = checked.command
+            return {"command": checked.command, "tool": checked.tool, "risk_color": checked.risk, "phase": "scan",
+                    "purpose": ("Repeat a request to see whether a candidate observation is reproducible" if role == "repeat"
+                                else "Request a nonexistent control resource to test a candidate observation"),
+                    "worker_preflight": admission}
         return None
 
     async def _validated_plan(self, state, orchestrator_agent, history_str, open_ports, feedback):
@@ -1816,6 +2176,7 @@ class AutonomousEngine:
             state.user_id, state.session_id, command, tool=tool, action_id=action_id,
             timeout=timeout, expected_revision=state.auth_revision, expected_worker_epoch=state.worker_epoch,
         )
+        state.last_exit_code = result.get("exit_code")
         success = result.get("exit_code", -1) == 0 and bool(result.get("job_id")) and bool(result.get("stdout", "").strip())
         if success and command.startswith('aria-tool '):
             from security_tools.adapters import decode
