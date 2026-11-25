@@ -54,6 +54,22 @@ def podman(*arguments: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
+DVWA_SETUP = '''
+import http.cookiejar, re, sys, time, urllib.parse, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+for attempt in range(20):
+    page = opener.open(sys.argv[1] + '/setup.php', timeout=20).read().decode('utf-8', 'replace')
+    token = re.search(r"name=.user_token. value=.([0-9a-f]{32}).", page)
+    form = {'create_db': 'Create / Reset Database', **({'user_token': token.group(1)} if token else {})}
+    answer = opener.open(sys.argv[1] + '/setup.php', urllib.parse.urlencode(form).encode(), timeout=60).read().decode('utf-8', 'replace')
+    login = opener.open(sys.argv[1] + '/login.php', timeout=20)
+    if login.geturl().endswith('/login.php') and 'name="username"' in login.read().decode('utf-8', 'replace'):
+        sys.exit(0)
+    time.sleep(3)
+sys.exit('the login page never became available')
+'''
+
+
 class Application:
     """One running application and the way into its network namespace."""
 
@@ -74,6 +90,7 @@ class Application:
             self.enter = ['podman', 'unshare', 'nsenter', '--net', f'--target={pid}', '--']
             self.verify_isolation()
             self._wait()
+            self._setup()
             return self
         except BaseException:
             self.__exit__()
@@ -111,6 +128,17 @@ class Application:
                 return
             time.sleep(1)
         raise RuntimeError(f'{self.name} did not become ready')
+
+    def _setup(self) -> None:
+        """What an owner does once after installing: create the application's own database. Not part of any measurement."""
+        if self.name.startswith('vampi'):
+            answer = self.inside('curl', '-s', '-m', '30', '-o', '/dev/null', '-w', '%{http_code}', self.origin + '/createdb', timeout=40).stdout.strip()
+            if answer != '200':
+                raise RuntimeError(f'VAmPI did not create its database: HTTP {answer}')
+        if self.name == 'dvwa':
+            done = self.inside('/usr/bin/python3', '-I', '-c', DVWA_SETUP, self.origin, timeout=120)
+            if done.returncode:
+                raise RuntimeError('DVWA did not create its database: ' + done.stderr[-200:])
 
     def usage(self) -> dict:
         raw = podman('stats', '--no-stream', '--format', '{{.Name}} {{.MemUsage}} {{.PIDs}}', *self.labels, check=False)

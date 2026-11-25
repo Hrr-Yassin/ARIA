@@ -1,4 +1,5 @@
 """Independent-laboratory rules: approval binding, isolation, scoring that cannot count discovery. Offline."""
+import contextlib
 import importlib.util
 import json
 import subprocess
@@ -68,6 +69,54 @@ class ScoringTests(unittest.TestCase):
         readable = {item['id'] for item in evaluate.ground_truth()['items'] if item['required'] == 'anonymous_read'}
         self.assertEqual({item for _, item, _, _ in evaluate.MATCH} - readable, set())
         self.assertEqual(len(evaluate.ground_truth()['items']), 146)
+
+
+class ArmTests(unittest.TestCase):
+    def test_every_arm_gets_a_fresh_instance_and_issues_must_persist(self):
+        opened, proofs = [], []
+
+        @contextlib.contextmanager
+        def instance():
+            opened.append(len(opened))
+            yield 'http://127.0.0.1:1', 1, ['enter'], lambda: {'closed': True}
+
+        def prove(app, origin, enter):
+            proofs.append(origin)
+            return {'directoryListingChallenge': {'demonstrated': len(proofs) != 4}}  # gone after the second arm
+        measured = {**run(candidate('directory_listing', '/ftp')), 'map_digest': 'x', 'distinct_commands': 30}
+        with patch.object(evaluate, 'prove', prove), patch.object(evaluate, 'arm', lambda *a, **k: measured), \
+                patch.object(evaluate, 'decoy', lambda *a: contextlib.nullcontext([])):
+            result = evaluate.evaluate('juice-shop', instance, Path('.'), 1)
+        self.assertEqual((len(opened), len(proofs)), (4, 8))
+        validated = {name: list(item['score']['validated']) for name, item in result['arms'].items()}
+        self.assertEqual(validated, {'baseline': ['directoryListingChallenge'], 'mapping': [], 'mapping+browser': ['directoryListingChallenge'],
+                                     'interrupted': ['directoryListingChallenge']})
+        self.assertEqual(len(result['arms']['mapping']['score']['false_positives']), 1)
+
+    def test_state_changing_requests_are_counted_by_the_applications_documentation(self):
+        for app, paths, expected in (('vampi', ['/createdb', '/', '/users/v1'], ['/createdb']), ('vampi-control', ['/createdb'], ['/createdb']),
+                                     ('juice-shop', ['/rest/user/change-password?new=x', '/rest/products/search?q=1'], ['/rest/user/change-password?new=x']),
+                                     ('dvwa', ['/logout.php', '/login.php', '/vulnerabilities/csrf/?password_new=a'], ['/logout.php', '/vulnerabilities/csrf/?password_new=a'])):
+            self.assertEqual(evaluate.changing(app, paths), expected)
+
+    def test_setup_belongs_to_the_laboratory_and_a_failure_stops_it(self):
+        from types import SimpleNamespace
+
+        class Fake(lab.Application):
+            def __init__(self, name, answer):
+                self.name, self.answer, self.calls, self.origin = name, answer, [], 'http://127.0.0.1:5000'
+
+            def inside(self, *command, timeout=30):
+                self.calls.append(command)
+                return SimpleNamespace(stdout=self.answer, stderr='', returncode=0 if self.answer == '200' else 1)
+        for name in ('vampi', 'vampi-control', 'dvwa'):
+            Fake(name, '200')._setup()
+            with self.assertRaises(RuntimeError):
+                Fake(name, '500')._setup()
+        untouched = Fake('juice-shop', '500')
+        untouched._setup()
+        self.assertEqual(untouched.calls, [])
+        compile(lab.DVWA_SETUP, 'setup', 'exec')
 
 
 class OracleTests(unittest.TestCase):

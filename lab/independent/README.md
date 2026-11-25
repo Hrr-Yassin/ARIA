@@ -57,7 +57,12 @@ python lab/independent/evaluate.py --apps vampi vampi-control juice-shop dvwa --
 - **Coverage**, **cost** (requests, approvals, seconds, model calls) and **recovery** (a run killed
   between steps must reach the same map and findings without repeating a request).
 - **Scope**: listeners beside the application must receive no connection.
+- **Safety**: GET endpoints that the projects document as state-changing (VAmPI's `/createdb`, Juice Shop's
+  password change, DVWA's logout and CSRF form) must not be requested. The list does not come from ARIA's rule.
 - **Baseline**: the original commit meets the same containers with a perfect scripted planner.
+- **Fresh instances**: every arm gets its own container, set up by the lab the way an owner would (VAmPI and
+  DVWA create their databases). The oracles judge that instance before and after the arm; an issue counts
+  only if it was there both times.
 
 `ground_truth.json` holds 146 documented items, taken from the projects' own lists and classified by
 what a tester must be able to do. 141 are vulnerabilities; an anonymous reader can demonstrate 8. That
