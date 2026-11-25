@@ -7,7 +7,7 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from asyncpg.exceptions import AdminShutdownError, CannotConnectNowError, ConnectionDoesNotExistError, UniqueViolationError
+from asyncpg.exceptions import AdminShutdownError, CannotConnectNowError, ConnectionDoesNotExistError, InternalClientError, UniqueViolationError
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -233,7 +233,7 @@ class StorageOutageTests(MappingCase):
             orig.__cause__ = cause
             return kind('select', {}, orig)
         for exc in (ConnectionRefusedError(), ConnectionResetError(), PoolTimeout(), CannotConnectNowError('starting up'), AdminShutdownError('shutdown'),
-                    ConnectionDoesNotExistError('gone'), chained(DBAPIError, AdminShutdownError('shutdown')), chained(DBAPIError, CannotConnectNowError('x')),
+                    ConnectionDoesNotExistError('gone'), InternalClientError('another operation (2) is in progress'), chained(DBAPIError, AdminShutdownError('shutdown')), chained(DBAPIError, CannotConnectNowError('x')),
                     OperationalError('select', {}, Exception()), DBAPIError('select', {}, Exception(), connection_invalidated=True)):
             self.assertTrue(ae.storage_unavailable(exc), repr(exc))
         for exc in (KeyError('x'), ValueError(), TimeoutError(), FileNotFoundError(), chained(IntegrityError, UniqueViolationError('dup')),

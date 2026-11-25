@@ -44,7 +44,9 @@ POOL = 6
 async def serve() -> None:
     import logging
     import structlog
-    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.CRITICAL))
+    # Answers use stdout; with SOAK_LOG set, warnings go to that file for diagnosis.
+    level = logging.WARNING if os.environ.get('SOAK_LOG') else logging.CRITICAL
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(level), logger_factory=structlog.PrintLoggerFactory(sys.stderr))
     from agents.autonomous_engine import AutonomousEngine
     from integration.mapping_postgres import audit_phase, brief, drive, startup
     engine = AutonomousEngine()
@@ -71,7 +73,10 @@ async def serve() -> None:
             status, restored = None, None
             if command.get('restore'):
                 restored = (await engine.restore(sid, owner)).get('status')
-                if restored == 'restored':
+                if restored == 'already_running' and engine._runs.get(sid) and engine._runs[sid].active:
+                    await drive(engine, sid, owner)  # An approval failed while storage was down; the owner clicks again.
+                    status = engine.get_status(sid)
+                elif restored == 'restored':
                     await drive(engine, sid, owner)
                     status = engine.get_status(sid)
             for _ in range(8):
@@ -190,8 +195,9 @@ class Stack:
         time.sleep(0.4)
 
     def start_api(self):
+        log = open(os.environ['SOAK_LOG'], 'ab') if os.environ.get('SOAK_LOG') else subprocess.DEVNULL
         self.api = subprocess.Popen([sys.executable, '-m', 'integration.mapping_soak', '--serve'], env=self.env, stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                                    stdout=subprocess.PIPE, stderr=log, text=True)
         self.api.stdout.readline()
 
     def ask(self, command):

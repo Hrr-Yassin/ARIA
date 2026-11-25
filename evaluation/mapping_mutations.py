@@ -142,6 +142,7 @@ MUTATIONS += [  # Outage recovery: what must be saved, settled, left alone or re
     ('a pause is not a stop', ENGINE, 'if state.stop_requested and not state.pause_requested:\n            state.reason_code = "cancelled"', 'if state.stop_requested:\n            state.reason_code = "cancelled"'),
     ('a decided stop keeps its reason', ENGINE, 'if state.run_state in TERMINAL and state.reason_code:\n            return\n        uncertain', 'uncertain'),
     ('only outages are outages', ENGINE, 'return isinstance(exc, direct)', 'return True'),
+    ('a broken protocol is an outage', ENGINE, 'InterfaceError, InternalClientError, OperatorInterventionError, PostgresConnectionError)\n    if', 'InterfaceError, OperatorInterventionError, PostgresConnectionError)\n    if'),
     ('a wrapped shutdown is an outage', ENGINE, 'or isinstance(getattr(exc.orig, "__cause__", None), direct))', ')'),
     ('an invalidated connection is an outage', ENGINE, 'bool(exc.connection_invalidated or ', 'bool('),
     ('unknown outcomes are rechecked', JOBS, "if job['state'] not in {'unknown', 'cancel_requested'} and not orphaned:", 'if True:'),

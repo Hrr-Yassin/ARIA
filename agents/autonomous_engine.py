@@ -108,10 +108,11 @@ class ReceiptsUnavailable(RuntimeError):
 
 def storage_unavailable(exc: BaseException) -> bool:
     """Durable storage could not be reached. Says nothing about what the run had already done."""
-    from asyncpg.exceptions import InterfaceError, OperatorInterventionError, PostgresConnectionError
+    from asyncpg.exceptions import InterfaceError, InternalClientError, OperatorInterventionError, PostgresConnectionError
     from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as PoolTimeout
     from sqlalchemy.exc import InterfaceError as WrappedInterfaceError
-    direct = (PoolTimeout, ConnectionError, InterfaceError, OperatorInterventionError, PostgresConnectionError)
+    # InternalClientError is what asyncpg raises when a server vanishes between two protocol messages.
+    direct = (PoolTimeout, ConnectionError, InterfaceError, InternalClientError, OperatorInterventionError, PostgresConnectionError)
     if isinstance(exc, DBAPIError):
         # A server that is starting up or shutting down arrives wrapped in the plain base class.
         return bool(exc.connection_invalidated or isinstance(exc, (OperationalError, WrappedInterfaceError))
@@ -1472,10 +1473,15 @@ class AutonomousEngine:
                 state.reason_code, state.reason = "run_error", "Run failed; inspect protected server diagnostics"
                 log.error("autonomous loop crashed",
                           session=state.session_id, error_type=type(exc).__name__)
-                await self._emit(state, AutoActivityEvent(
-                    type="auto_error", step=state.steps_taken,
-                    action=state.reason, status="failed",
-                ))
+                try:
+                    await self._emit(state, AutoActivityEvent(
+                        type="auto_error", step=state.steps_taken,
+                        action=state.reason, status="failed",
+                    ))
+                except Exception as failure:  # noqa: BLE001
+                    if not storage_unavailable(failure):
+                        raise
+                    log.warning("run error event not recorded", session=state.session_id)  # Its end is retained below.
         finally:
             state.active = False
             if state.run_state not in TERMINAL:
