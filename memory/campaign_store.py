@@ -188,6 +188,8 @@ class CampaignBudget(BaseModel):
 
     max_tokens: int = Field(default=200000, ge=1, le=100000000)
     max_cost_microusd: int = Field(default=2000000, ge=0, le=1000000000)
+    # Runs a mapping campaign may chain after a step budget ends. One keeps the original behavior.
+    max_runs: int = Field(default=1, ge=1, le=50)
 
 
 class CampaignSpec(BaseModel):
@@ -195,7 +197,7 @@ class CampaignSpec(BaseModel):
 
     session_id: str = Field(min_length=1, max_length=36)
     owner_id: str = Field(min_length=1, max_length=36)
-    goal: str = Field(pattern=r"^(discovery|http_check)$")
+    goal: str = Field(pattern=r"^(discovery|http_check|web_mapping)$")
     target: str = Field(default="", max_length=500)
     skill_level: str = Field(default="intermediate",
                              pattern=r"^(beginner|intermediate|expert)$")
@@ -215,7 +217,7 @@ class CampaignSpec(BaseModel):
 def required_tools_for_goal(goal: str) -> tuple[str, ...]:
     if goal == "discovery":
         return ("curl", "nmap")
-    if goal == "http_check":
+    if goal in {"http_check", "web_mapping"}:
         return ("curl",)
     return ()
 
@@ -334,6 +336,7 @@ def _default_usage() -> dict:
         "last_steps": 0,
         "last_successful_steps": 0,
         "last_model_calls": 0,
+        "runs_completed": 0,
         "active_since": None,
         "stopped": False,
         "stop_reason": "",
@@ -348,7 +351,8 @@ def validate_usage(value) -> dict:
     for field in ("reserved_tokens", "reserved_cost_microusd", "calls",
                   "reported_tokens", "reported_cost_microusd",
                   "unknown_usage_calls", "unknown_cost_calls", "runtime_seconds",
-                  "last_steps", "last_successful_steps", "last_model_calls"):
+                  "last_steps", "last_successful_steps", "last_model_calls",
+                  "runs_completed"):
         if field in value:
             usage[field] = _require_int(value[field], field)
     daily = value.get("daily", {})
@@ -385,7 +389,11 @@ def validate_budget(value) -> dict:
         raise CampaignValidationError("Campaign budget is missing")
     max_tokens = _require_int(value.get("max_tokens"), "token budget", minimum=1)
     max_cost = _require_int(value.get("max_cost_microusd"), "cost budget")
-    return {"max_tokens": max_tokens, "max_cost_microusd": max_cost}
+    # Absent in budgets stored before chained runs existed.
+    max_runs = _require_int(value.get("max_runs", 1), "run budget", minimum=1)
+    if max_runs > 50:
+        raise CampaignValidationError("Campaign run budget is invalid")
+    return {"max_tokens": max_tokens, "max_cost_microusd": max_cost, "max_runs": max_runs}
 
 
 def daily_runtime_seconds(usage: dict, day_key: str) -> int:
@@ -671,6 +679,8 @@ def campaign_status(row: dict, now: datetime, *,
         "budget": {
             "max_tokens": budget["max_tokens"],
             "max_cost_microusd": budget["max_cost_microusd"],
+            "max_runs": budget["max_runs"],
+            "runs_completed": usage["runs_completed"],
             "reserved_tokens": usage["reserved_tokens"],
             "reserved_cost_microusd": usage["reserved_cost_microusd"],
             "remaining_tokens": remaining_tokens,

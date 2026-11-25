@@ -47,7 +47,7 @@ EVENT_TYPES = frozenset({
     "campaign_resumed", "campaign_paused", "campaign_pausing",
     "campaign_pause_requested", "campaign_resume_requested",
     "campaign_cancel_requested", "campaign_cancelled", "campaign_completed",
-    "campaign_failed", "campaign_stopped", "campaign_retry_scheduled",
+    "campaign_failed", "campaign_stopped", "campaign_retry_scheduled", "campaign_run_chained",
     "campaign_retry_exhausted", "campaign_recovered", "campaign_recovery_failed",
     "campaign_window_wait", "campaign_step_succeeded", "campaign_heartbeat",
     "campaign_budget_alert", "campaign_accounting_stopped",
