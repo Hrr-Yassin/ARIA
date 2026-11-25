@@ -67,6 +67,8 @@ RUN_TRANSITIONS = {
 RISK_THRESHOLDS = {"green_only", "green_orange", "manual"}
 RESTORABLE_BLOCKED_REASONS = {
     "restart_reconciliation", "run_interrupted",
+    # Set only when no request was dispatched; unresolved jobs still refuse a restore.
+    "worker_unavailable",
     "specialist_integration_failed", "specialist_context_unavailable",
     "campaign_supervisor_required",
 }

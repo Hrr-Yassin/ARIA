@@ -106,6 +106,19 @@ class ReceiptsUnavailable(RuntimeError):
     """Stored receipts cannot be read right now; nothing is in flight, so the run may resume later."""
 
 
+def storage_unavailable(exc: BaseException) -> bool:
+    """Durable storage could not be reached. Says nothing about what the run had already done."""
+    from asyncpg.exceptions import InterfaceError, OperatorInterventionError, PostgresConnectionError
+    from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as PoolTimeout
+    from sqlalchemy.exc import InterfaceError as WrappedInterfaceError
+    direct = (PoolTimeout, ConnectionError, InterfaceError, OperatorInterventionError, PostgresConnectionError)
+    if isinstance(exc, DBAPIError):
+        # A server that is starting up or shutting down arrives wrapped in the plain base class.
+        return bool(exc.connection_invalidated or isinstance(exc, (OperationalError, WrappedInterfaceError))
+                    or isinstance(getattr(exc.orig, "__cause__", None), direct))
+    return isinstance(exc, direct)
+
+
 class InvestigationReviewError(ValueError):
     """A receipt-bound review failed closed; messages never contain model data."""
 
@@ -134,6 +147,7 @@ def _campaign_supervisor_token(value) -> str:
 
 
 SUPPORTED_GOALS = frozenset({"discovery", "http_check", "web_mapping"})
+FINAL_SAVE_SECONDS = 1.0  # First retry of a final state that could not be saved; doubles up to 30.
 MAPPING_GOAL = "web_mapping"
 # curl exits that say something about the target; anything else may be a worker fault.
 # 1 and 8 are what a non-HTTP service produces (a banner instead of a response).
@@ -357,6 +371,8 @@ class AutonomousEngine:
         self._start_locks = {}
         # Queue of pending approvals per session
         self._approvals: Dict[str, Dict[str, ApprovalRequest]] = {}
+        # Runs that ended while their final state could not be saved: session -> (run, saving task).
+        self._unsaved: Dict[str, tuple] = {}
         # Injectable only for offline tests; production reads campaign_store.
         self.campaign_loader = None
 
@@ -381,6 +397,7 @@ class AutonomousEngine:
                     campaign_supervisor_token: str = "") -> dict:
         """Create a run state and kick off the loop in a background task."""
         context = await execution_authorization._context(user_id, session_id)
+        await self._settle_final(session_id)
         if goal == MAPPING_GOAL:
             # Check the real first commands: a reviewed program policy permits only bounded
             # HTTP and always rejected the synthetic lookup below, so it could never start.
@@ -557,7 +574,8 @@ class AutonomousEngine:
     async def shutdown(self):
         for state in self._runs.values():
             state.stop_requested = True
-        tasks = list(self._tasks.values())
+        # What cannot be saved here is settled by the next startup reconciliation.
+        tasks = [*self._tasks.values(), *(saving for _, saving in self._unsaved.values())]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -655,6 +673,53 @@ class AutonomousEngine:
             state.snapshot_revision += 1
             await run_store.save(self.get_status(state.session_id))
 
+    def _retain_final(self, state) -> None:
+        """Keep trying to save how a run ended.
+
+        Its last saved state still says active; left alone, the engagement could neither start nor
+        restore a run until a server restart reconciled it.
+        """
+        log.warning("final run state not saved yet", session=state.session_id, run=state.run_id)
+        self._unsaved[state.session_id] = (state, asyncio.create_task(self._save_final(state)))
+
+    async def _save_final(self, state) -> None:
+        delay = FINAL_SAVE_SECONDS
+        while self._unsaved.get(state.session_id, (None,))[0] is state:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30.0)
+            try:
+                await self._settle_final(state.session_id)
+            except Exception as exc:  # noqa: BLE001 - storage is still away.
+                log.debug("final run state still not saved", error_type=type(exc).__name__)
+
+    async def _settle_final(self, session_id: str) -> None:
+        """Save a retained final state now, or raise while storage is still unavailable."""
+        state, _ = self._unsaved.get(session_id, (None, None))
+        if state is None:
+            return
+        try:
+            await self._persist(state)
+        except CheckpointError:
+            pass  # Another writer already reconciled or replaced this run; its record stands.
+        if self._unsaved.get(session_id, (None,))[0] is state:
+            del self._unsaved[session_id]
+            if state.activity_log:
+                self._deliver(state, state.activity_log[-1])
+
+    @staticmethod
+    def _storage_interrupted(state) -> None:
+        """Storage went away mid-run. A request whose result was never recorded stays uncertain."""
+        if state.run_state in TERMINAL and state.reason_code:
+            return
+        uncertain = state.run_state == "executing" and state.last_action_id not in state.evidence_job_ids
+        state.run_state = "blocked"
+        if uncertain:
+            state.reason_code = "worker_outcome_unreconciled"
+            state.reason = "Durable storage became unavailable while a request was in flight; its outcome is not recorded."
+        else:
+            state.reason_code = "run_interrupted"
+            state.reason = "Durable storage became unavailable; the checkpoint remains resumable."
+
     # ────────────────────────────────────────────────────────────────────
     #  Durable checkpoint restoration
     # ────────────────────────────────────────────────────────────────────
@@ -687,6 +752,7 @@ class AutonomousEngine:
                         "steps_taken": current.steps_taken}
 
             context = await execution_authorization._context(user_id, session_id)
+            await self._settle_final(session_id)
             try:
                 claimed = await run_store.claim_restore(session_id, run_id)
             except CheckpointConflict as exc:
@@ -1394,14 +1460,19 @@ class AutonomousEngine:
             log.warning("autonomous operation blocked", session=state.session_id,
                         code=state.reason_code)
         except Exception as exc:  # noqa: BLE001
-            state.run_state = "failed"
-            state.reason_code, state.reason = "run_error", "Run failed; inspect protected server diagnostics"
-            log.error("autonomous loop crashed",
-                      session=state.session_id, error_type=type(exc).__name__)
-            await self._emit(state, AutoActivityEvent(
-                type="auto_error", step=state.steps_taken,
-                action=state.reason, status="failed",
-            ))
+            if storage_unavailable(exc):
+                self._storage_interrupted(state)
+                log.warning("autonomous run interrupted by storage", session=state.session_id,
+                            code=state.reason_code, error_type=type(exc).__name__)
+            else:
+                state.run_state = "failed"
+                state.reason_code, state.reason = "run_error", "Run failed; inspect protected server diagnostics"
+                log.error("autonomous loop crashed",
+                          session=state.session_id, error_type=type(exc).__name__)
+                await self._emit(state, AutoActivityEvent(
+                    type="auto_error", step=state.steps_taken,
+                    action=state.reason, status="failed",
+                ))
         finally:
             state.active = False
             if state.run_state not in TERMINAL:
@@ -1413,6 +1484,10 @@ class AutonomousEngine:
                 await self._emit(state, AutoActivityEvent(type="auto_complete", status=state.run_state,
                     action=state.reason or "Run ended", extra={"reason_code": state.reason_code,
                         "structured_validation_ms": review_validation_ms}))
+            except CheckpointError:
+                raise  # Another writer already fenced this run; its record stands.
+            except Exception:  # noqa: BLE001 - keep the end of the run until storage returns.
+                self._retain_final(state)
             finally:
                 try:
                     if self._runs.get(state.session_id) is state:
@@ -2554,6 +2629,10 @@ class AutonomousEngine:
         # Keep tail bounded
         if len(state.activity_log) > 200:
             state.activity_log = state.activity_log[-200:]
+        self._deliver(state, ev_dict)
+
+    @staticmethod
+    def _deliver(state: SessionRunState, ev_dict: dict) -> None:
         for queue in list(state.subscribers):
             if queue.full():
                 queue.get_nowait()

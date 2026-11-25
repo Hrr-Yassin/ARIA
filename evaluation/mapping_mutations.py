@@ -127,7 +127,41 @@ MUTATIONS += [
     ('confirmation receipts are evidence', ENGINE, 'references = [canonical[job_id] for job_id in (*item["job_ids"], *item["confirmation_job_ids"])]', 'references = [canonical[job_id] for job_id in item["job_ids"]]'),
     ('earlier confirmations count', ENGINE, 'state.frontier.record_confirmation(role, target, job_id, parse_response(stdout))\n            state.frontier.prior_receipts', 'pass\n            state.frontier.prior_receipts'),
 ]
-TESTS = ['tests.test_candidate_confirmation', 'tests.test_investigation_frontier', 'tests.test_web_mapping', 'tests.test_mapping_campaigns', 'tests.test_receipt_interpretation']
+JOBS, WORKER, WORKER_STORE = 'memory/worker_jobs.py', 'worker/app.py', 'worker/store.py'
+MUTATIONS += [  # Outage recovery: what must be saved, settled, left alone or refused.
+    ('final state is retained', ENGINE, '            except Exception:  # noqa: BLE001 - keep the end of the run until storage returns.\n                self._retain_final(state)', '            except ZeroDivisionError:\n                pass'),
+    ('a start settles the old run', ENGINE, 'await self._settle_final(session_id)\n        if goal == MAPPING_GOAL:', 'if goal == MAPPING_GOAL:'),
+    ('a restore settles the old run', ENGINE, 'await self._settle_final(session_id)\n            try:\n                claimed', 'try:\n                claimed'),
+    ('the saver keeps trying', ENGINE, 'while self._unsaved.get(state.session_id, (None,))[0] is state:', 'for _ in range(1):'),
+    ('another writer wins', ENGINE, 'pass  # Another writer already reconciled or replaced this run; its record stands.', 'raise'),
+    ('the end is announced when durable', ENGINE, 'self._deliver(state, state.activity_log[-1])', 'pass'),
+    ('shutdown stops savers', ENGINE, '*(saving for _, saving in self._unsaved.values())]', ']'),
+    ('an unrecorded request stays uncertain', ENGINE, 'if uncertain:', 'if False:'),
+    ('a recorded request is not uncertain', ENGINE, 'and state.last_action_id not in state.evidence_job_ids', 'and True'),
+    ('a decided stop keeps its reason', ENGINE, 'if state.run_state in TERMINAL and state.reason_code:\n            return\n        uncertain', 'uncertain'),
+    ('only outages are outages', ENGINE, 'return isinstance(exc, direct)', 'return True'),
+    ('a wrapped shutdown is an outage', ENGINE, 'or isinstance(getattr(exc.orig, "__cause__", None), direct))', ')'),
+    ('an invalidated connection is an outage', ENGINE, 'bool(exc.connection_invalidated or ', 'bool('),
+    ('unknown outcomes are rechecked', JOBS, "if job['state'] not in {'unknown', 'cancel_requested'} and not orphaned:", 'if True:'),
+    ('live jobs are left alone', JOBS, "if job['state'] not in {'unknown', 'cancel_requested'} and not orphaned:", 'if False:'),
+    ('orphans wait for their grace', JOBS, 'ORPHAN_GRACE_SECONDS = 60', 'ORPHAN_GRACE_SECONDS = 0'),
+    ('other workers are not asked', JOBS, "if job['endpoint'] != settings.KALI_AGENT_URL or job.get('protocol') == 'legacy-execute':\n                continue", 'if False:\n                continue'),
+    ('nothing is written while the worker is away', JOBS, 'await self.client.capabilities()  # While the worker is away this raises before any write.', 'pass'),
+    ('a job never sent needs no worker', JOBS, "if job['state'] != 'prepared':\n                await", 'if True:\n                await'),
+    ('an open job is counted', JOBS, "remaining += current['state'] not in TERMINAL", 'pass'),
+    ('marks made meanwhile are kept', JOBS, 'self.recheck = await self.reconcile() > 0 or self.recheck', 'self.recheck = await self.reconcile() > 0'),
+    ('the loop survives failures', JOBS, "self.recheck = True\n                log.warning('worker_reconciliation_pending'", "raise\n                log.warning('worker_reconciliation_pending'"),
+    ('the loop rests', JOBS, 'if not self.recheck:\n                continue', 'if False:\n                continue'),
+    ('a failed request asks for a recheck', JOBS, 'except BaseException:\n            self.recheck = True\n            raise', 'except BaseException:\n            raise'),
+    ('only undispatched jobs are certain', JOBS, "if undispatched and current['state'] == 'cancelled':\n                # A prepared", "if True:\n                # A prepared"),
+    ('a refused check is certain', JOBS, "if undispatched and current['state'] == 'cancelled' and exc.response.status_code in {502, 503, 504}:", 'if False:'),
+    ('programs still stop on overload', JOBS, "if exc.response.status_code in {429, 503} and job['scope'].get('program_policy'):\n                await self.store.update(job_id, {'overloaded': True})\n            if undispatched", 'if undispatched'),
+    ('a lost lock stops the worker', WORKER, "if getattr(app.state.service.store, 'lost', False):", 'if False:'),
+    ('only a lost lock stops the worker', WORKER, "if getattr(app.state.service.store, 'lost', False):", 'if True:'),
+    ('an invalidated lock is lost', WORKER_STORE, 'or self.owner.closed or self.owner.invalidated', 'or self.owner.closed'),
+    ('a closed lock is lost', WORKER_STORE, 'or self.owner.closed or self.owner.invalidated', 'or self.owner.invalidated'),
+]
+TESTS = ['tests.test_outage_recovery', 'tests.test_worker_ownership', 'tests.test_candidate_confirmation', 'tests.test_investigation_frontier', 'tests.test_web_mapping', 'tests.test_mapping_campaigns', 'tests.test_receipt_interpretation']
 HOOK = '''
 import importlib.machinery as m, sys, unittest
 path, old, new = sys.argv[1:4]
