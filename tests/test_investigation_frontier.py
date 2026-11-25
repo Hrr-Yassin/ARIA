@@ -26,6 +26,14 @@ def urls(frontier):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_state_changing_links_are_recognised_in_french_too(self):
+        from orchestrator.investigation_frontier import unsafe
+        for path, query in (('/compte/supprimer/5', ''), ('/deconnexion', ''), ('/panier', 'action=vider'), ('/utilisateur/desactiver.php', ''), ('/supprimer_fichier', 'id=1'),
+                            ('/commande/annuler', ''), ('/Supprimer/5', ''), ('/x', 'valider=1')):
+            self.assertTrue(unsafe(path, query), path)
+        for path in ('/compte', '/commandes/5', '/produits', '/aide/suppressions-recentes', '/envois'):
+            self.assertFalse(unsafe(path), path)
+
     def test_interim_heads_and_program_trailer_are_not_content(self):
         raw = ('HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nbody'
                '\nARIA_HTTP_STATUS:200\n')

@@ -37,7 +37,12 @@ CONCATENATED = re.compile(r'''["'](/(?!/)[A-Za-z0-9_./~-]*/)["']\s*\+\s*[\w$.\[\
 VERBS = frozenset('logout signout sign-out log-out logoff delete remove destroy drop purge erase unsubscribe subscribe '
                   'reset cancel disable enable revoke approve reject add create update save send pay buy purchase '
                   'transfer confirm activate deactivate close archive restart shutdown reboot stop start kill '
-                  'grant ban unban lock unlock clear empty'.split())
+                  'grant ban unban lock unlock clear empty '
+                  # French, unaccented: a path with an accent is not representable and stays for a person.
+                  'supprimer supprime suppression effacer enlever retirer deconnexion deconnecter desactiver activer annuler valider '
+                  'confirmer envoyer payer acheter modifier ajouter creer enregistrer sauvegarder publier archiver fermer arreter demarrer '
+                  'redemarrer reinitialiser vider bloquer debloquer bannir approuver rejeter refuser accepter abonner desabonner resilier '
+                  'cloturer transferer'.split())
 HTTP_PORTS = (443, 80, 8443, 8080, 8000, 8888, 3000, 5000, 9000)
 # Services that never speak HTTP; asking them wastes an approved request.
 OTHER_PORTS = frozenset({21, 22, 23, 25, 53, 110, 111, 135, 139, 143, 389, 445, 465, 587, 636, 993, 995, 1433, 1521, 2049, 3306, 3389,

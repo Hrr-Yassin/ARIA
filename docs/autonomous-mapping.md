@@ -105,7 +105,7 @@ A request whose outcome is uncertain still needs a person. Numbers: [engineering
 
 - Anonymous only. No session, identity comparison or replay is automated, so broken object-level access between accounts is not tested.
 - Deterministic heuristics, not reasoning. No real model was used.
-- The state-change rule knows English verbs. A GET link that changes state under another name (`/supprimer/5`) is proposed like any page; today a person sees it before it is sent.
+- The state-change rule knows English and French verbs. A GET link that changes state under another name is proposed like any page; today a person sees it before it is sent.
 - Template-literal extraction gave no gain on holdout 2. XML, French field names and event streams are missed. A debug page served for every path is wrongly rejected as generic (predicted).
 - The renderer has CPU, file and time limits but no memory limit.
 - Under `AUTO_RISK_THRESHOLD=green_only` or a `sensitive` profile every GET needs an approval, which limits unattended work. That is an owner decision and was not changed.
