@@ -97,6 +97,7 @@ Random SIGKILLs of the API and worker and PostgreSQL restarts, on real services:
 | A worker outage before dispatch was reported as an unknown outcome | Not restorable although nothing was sent | `worker_unavailable`, restorable |
 | A worker that lost its database lock answered 503 until someone noticed | No service manager could restart it | It stops, so it is restarted; recovery cancels what it left |
 | A worker outage while reading receipts ended the run as failed | A campaign could not recover | Interrupted and restorable |
+| (preparing the independent lab) `deleteUser`, `user_delete.php` and `createdb` were not recognised as state-changing | ARIA could have proposed such a GET link | Compounds and joined verbs are recognised; ordinary words (`created`, `cancellation`) are not |
 | (review) A run cancelled during a storage outage was restorable | A campaign could have resumed work the owner stopped | Cancelled stays cancelled |
 
 A request whose outcome is uncertain still needs a person. Numbers: [engineering-report.md](engineering-report.md).
@@ -105,7 +106,7 @@ A request whose outcome is uncertain still needs a person. Numbers: [engineering
 
 - Anonymous only. No session, identity comparison or replay is automated, so broken object-level access between accounts is not tested.
 - Deterministic heuristics, not reasoning. No real model was used.
-- The state-change rule knows English and French verbs. A GET link that changes state under another name is proposed like any page; today a person sees it before it is sent.
+- The state-change rule knows English and French verbs, also in compounds (`deleteUser`, `user_delete.php`) and joined to their object (`createdb`). A GET link that changes state under another name is proposed like any page; today a person sees it before it is sent.
 - Template-literal extraction gave no gain on holdout 2. XML, French field names and event streams are missed. A debug page served for every path is wrongly rejected as generic (predicted).
 - The renderer has CPU, file and time limits but no memory limit.
 - Under `AUTO_RISK_THRESHOLD=green_only` or a `sensitive` profile every GET needs an approval, which limits unattended work. That is an owner decision and was not changed.

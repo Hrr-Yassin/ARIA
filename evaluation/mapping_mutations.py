@@ -15,6 +15,12 @@ BROWSER, CAMPAIGN = 'orchestrator/browser_discovery.py', 'orchestrator/campaign_
 INTERPRET, RESEARCH = 'orchestrator/receipt_interpretation.py', 'memory/research.py'
 MUTATIONS = [
     ('state-change rule', FRONTIER, 'if unsafe(path, query):', 'if False:'),
+    ('leading verb of a compound', FRONTIER, 'pieces and (pieces[0] in VERBS or pieces[-1] in STRONG)', 'pieces and (pieces[-1] in STRONG)'),
+    ('trailing verb of a compound', FRONTIER, 'pieces and (pieces[0] in VERBS or pieces[-1] in STRONG)', 'pieces and (pieces[0] in VERBS)'),
+    ('verb joined to its object', FRONTIER, 'or any(JOINED.fullmatch(piece) for piece in pieces)):', '):'),
+    ('camel case is a compound', FRONTIER, "COMPOUND = re.compile(r'[-_]|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')", "COMPOUND = re.compile(r'[-_]')"),
+    ('ordinary words are not verbs', FRONTIER, "(?!(?:d|s|r|rs|ds|ed|es|er|ers|ing|led|ling|ting|lation|lations|able)$)", ""),
+    ('verbs in the query', FRONTIER, "words += [word for pair in query.split('&') for word in pair.split('=')]", 'pass'),
     ('origin rule', FRONTIER, 'if origin not in self.origins:\n            if origin and', 'if not origin:\n            if origin and'),
     ('strict path characters', FRONTIER, "if not SAFE_PATH.fullmatch(path) or '//' in path", "if '//' in path"),
     ('strict query characters', FRONTIER, 'if SAFE_PAIR.fullmatch(pair)]', 'if pair]'),

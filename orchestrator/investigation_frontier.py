@@ -43,6 +43,12 @@ VERBS = frozenset('logout signout sign-out log-out logoff delete remove destroy 
                   'confirmer envoyer payer acheter modifier ajouter creer enregistrer sauvegarder publier archiver fermer arreter demarrer '
                   'redemarrer reinitialiser vider bloquer debloquer bannir approuver rejeter refuser accepter abonner desabonner resilier '
                   'cloturer transferer'.split())
+# Strong verbs also count at the end of a compound name (user_delete.php, accountRemove) and when joined
+# to their object without a separator (createdb, deleteuser), but not as ordinary words (created, removes).
+STRONG = frozenset('delete remove destroy erase purge reset logout signout logoff disable deactivate cancel unsubscribe revoke shutdown '
+                   'reboot supprimer effacer enlever desactiver annuler deconnexion reinitialiser'.split())
+COMPOUND = re.compile(r'[-_]|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+JOINED = re.compile(r'(?:' + '|'.join(sorted(STRONG | {'create'})) + r')(?!(?:d|s|r|rs|ds|ed|es|er|ers|ing|led|ling|ting|lation|lations|able)$)[a-z0-9]+')
 HTTP_PORTS = (443, 80, 8443, 8080, 8000, 8888, 3000, 5000, 9000)
 # Services that never speak HTTP; asking them wastes an approved request.
 OTHER_PORTS = frozenset({21, 22, 23, 25, 53, 110, 111, 135, 139, 143, 389, 445, 465, 587, 636, 993, 995, 1433, 1521, 2049, 3306, 3389,
@@ -58,12 +64,15 @@ def template(path: str) -> str:
 
 def unsafe(path: str, query: str = '') -> bool:
     """A GET to this link plausibly changes state."""
-    words = {part.lower().rsplit('.', 1)[0] for part in path.split('/') if part}
-    # An action verb as a query key or value: ?delete=1, ?action=delete
-    words.update(word.lower() for pair in query.split('&') for word in pair.split('='))
-    # A leading verb in a compound segment: delete_user, remove-item.
-    words.update(re.split(r'[-_]', word, maxsplit=1)[0] for word in list(words))
-    return bool(words & VERBS)
+    words = [part.rsplit('.', 1)[0] for part in path.split('/') if part]
+    # An action verb as a query key or value: ?delete=1, ?action=deleteUser
+    words += [word for pair in query.split('&') for word in pair.split('=')]
+    for word in words:
+        pieces = [piece.lower() for piece in COMPOUND.split(word) if piece]
+        if (word.lower() in VERBS or pieces and (pieces[0] in VERBS or pieces[-1] in STRONG)
+                or any(JOINED.fullmatch(piece) for piece in pieces)):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

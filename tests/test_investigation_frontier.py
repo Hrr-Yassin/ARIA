@@ -26,6 +26,17 @@ def urls(frontier):
 
 
 class ParsingTests(unittest.TestCase):
+    def test_compound_and_joined_verbs_are_recognised(self):
+        from orchestrator.investigation_frontier import unsafe
+        for path, query in (('/createdb', ''), ('/deleteUser', ''), ('/api/deleteuser', 'id=5'), ('/user_delete.php', ''), ('/accountRemove', ''), ('/item-delete/5', ''),
+                            ('/resetPassword', ''), ('/api/v1/cancelOrder/7', ''), ('/LogoutAll', ''), ('/x', 'do=removeItem'), ('/x', 'deleteAll=1'), ('/user/DELETE', ''),
+                            ('/HTTPReset', ''), ('/delete_user', ''), ('/remove-item', ''), ('/logoutall', ''), ('/supprimerCompte', ''), ('/compte_supprimer.php', '')):
+            self.assertTrue(unsafe(path, query), (path, query))
+        for path, query in (('/created', ''), ('/deleted-items', ''), ('/removed', ''), ('/updates', ''), ('/addresses', ''), ('/dropdown', ''), ('/startups', ''), ('/payments', ''),
+                            ('/resets', ''), ('/stopwords', ''), ('/x', 'sort=created_at'), ('/x', 'filter=createdBy'), ('/cancelled', ''), ('/creators', ''), ('/clearance', ''),
+                            ('/cancellation', ''), ('/resetting', ''), ('/destroyers', ''), ('/rebooting', ''), ('/authors', ''), ('/last_updated', ''), ('/closed', ''), ('/approvals', ''), ('/bankAccounts', '')):
+            self.assertFalse(unsafe(path, query), (path, query))
+
     def test_state_changing_links_are_recognised_in_french_too(self):
         from orchestrator.investigation_frontier import unsafe
         for path, query in (('/compte/supprimer/5', ''), ('/deconnexion', ''), ('/panier', 'action=vider'), ('/utilisateur/desactiver.php', ''), ('/supprimer_fichier', 'id=1'),
