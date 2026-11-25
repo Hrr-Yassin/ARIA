@@ -1,9 +1,9 @@
 {
  "candidate": {
-  "commit": "24b62e14f09bcab616ec3c92d68e9f4d6fcd23cc",
+  "commit": "6d05c1a3a456af0fa6ad393ec6f94e80abbcd86e",
   "files": 224,
-  "fingerprint": "7738c26ede434f63",
-  "tree": "0bf33a0874d56fb3ce80825398ff9ab27d678132"
+  "fingerprint": "312b006859e71a0f",
+  "tree": "2d6b576e5576ec052adc220da4422f49bc5ef5d7"
  },
  "candidate_files": {
   "agents/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -121,7 +121,7 @@
   "orchestrator/collaboration.py": "382d95e9e96883d660bf29f1404ac000ca67fb082f79e42b5c5de5cabdb63728",
   "orchestrator/execution_policy.py": "cd292b0bde378c3b21e23a931590084360cdb055948e27418427c1dfa22e4543",
   "orchestrator/intent_engine.py": "c7d6eb4ca8badd515c8df16b5d4091fd80c9a3d63b380905f25c2817e7a96dd0",
-  "orchestrator/investigation_frontier.py": "b140f9bfd1826c36725160d5cb3a605da2f35dd3dd05ba8a285fa4844f59771c",
+  "orchestrator/investigation_frontier.py": "12893538a3f51fbaec0f9862f0bd466e49eef2f0064eeb7194e7c709620efb93",
   "orchestrator/mission_status.py": "8f6a5b8271cff0128e34ff4cd2de6b8fc9bbc339cb160d10ed17f99e35622ba4",
   "orchestrator/preauthorization.py": "6bd7d3d34afb1e1e74b4bc427f00f07ef75411e5361e37a87b1f24ab5cd03b13",
   "orchestrator/program_scope.py": "ae142f126094974575b1515969925a3e43e3e7f58291986ed8b22feab9960072",
@@ -305,7 +305,7 @@
    "path": "orchestrator/campaign_supervisor.py"
   },
   {
-   "after": "b140f9bfd1826c36725160d5cb3a605da2f35dd3dd05ba8a285fa4844f59771c",
+   "after": "12893538a3f51fbaec0f9862f0bd466e49eef2f0064eeb7194e7c709620efb93",
    "before": null,
    "change": "added",
    "path": "orchestrator/investigation_frontier.py"
