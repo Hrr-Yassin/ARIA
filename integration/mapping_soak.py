@@ -9,10 +9,15 @@ SIGKILL at random times and sometimes restarts PostgreSQL, then lets ARIA recove
 - every reachable page is mapped in the end;
 - every dispatched job has one consumed, human-approved authorization.
 
-Memory, open files and tasks of the API are sampled each cycle. The container and the human are
-simulated, as in integration.mapping_postgres.
+Memory, open files and tasks of the API are sampled each cycle. The container, the human and the
+service managers (which restart a process that ended) are simulated, as in integration.mapping_postgres.
+
+Each cycle records how it recovered: uninterrupted, resumed by restoring its checkpoint, restarted as
+a new run after a restore was refused, or stuck. The same file, seed and kinds can be run in a tree
+with older product code, for a paired comparison.
 
     python -m integration.mapping_soak --minutes 100 --seed 1
+    python -m integration.mapping_soak --minutes 30 --seed 5 --kinds both database
 """
 from __future__ import annotations
 
@@ -52,7 +57,10 @@ async def serve() -> None:
             break
         except Exception:  # noqa: BLE001 - dependencies may still be restarting.
             await asyncio.sleep(0.5)
-    answer({'ready': True})
+    from memory.worker_jobs import worker_jobs
+    background = getattr(worker_jobs, 'reconcile_loop', None)  # As api.main does; absent in older code.
+    reconciling = asyncio.create_task(background()) if background else None
+    answer({'ready': True, 'reconciles': reconciling is not None})
     while True:
         command = json.loads(await queue.get())
         sid, owner = command['sid'], command['owner']
@@ -76,8 +84,9 @@ async def serve() -> None:
                 await drive(engine, sid, owner)
                 status = engine.get_status(sid)
             result = brief(status) if status and status.get('run_id') else {'run_state': 'not_started', 'reason_code': None}
-            engine._runs.pop(sid, None)
-            engine._approvals.pop(sid, None)
+            if result['run_state'] == 'completed':  # The API keeps a run in memory; only finished fixtures are dropped.
+                engine._runs.pop(sid, None)
+                engine._approvals.pop(sid, None)
             answer({'done': result, 'restored': restored, 'tasks': len(asyncio.all_tasks())})
         except Exception as exc:  # noqa: BLE001 - reported to the harness as a failed attempt.
             answer({'error': type(exc).__name__ + ': ' + str(getattr(exc, 'detail', exc))[:200]})
@@ -207,11 +216,12 @@ class Stack:
         subprocess.run([PODMAN, 'rm', '-f', '-t', '2', self.name], capture_output=True)
 
 
-def main(minutes: float, seed: int, output: Path) -> None:
+def main(minutes: float, seed: int, output: Path, kinds: list[str]) -> None:
     stack, cycles, started = Stack(seed), [], time.time()
     rng = stack.rng
-    record = lambda: output.write_text(json.dumps({'seed': seed, 'image': IMAGE, 'started': started, 'elapsed_s': round(time.time() - started),
-                                                   'cycles': cycles}, indent=1) + '\n')
+    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    record = lambda: output.write_text(json.dumps({'seed': seed, 'image': IMAGE, 'kinds': kinds, 'commit': commit, 'started': started,
+                                                   'elapsed_s': round(time.time() - started), 'cycles': cycles}, indent=1) + '\n')
     try:
         stack.start_worker()
         stack.start_api()
@@ -221,7 +231,7 @@ def main(minutes: float, seed: int, output: Path) -> None:
             target.routes = routes
             target.log.clear()
             stack.run('--add-session', SOAK_SESSION=json.dumps({'sid': sid, 'owner': stack.owner, 'port': target.port}))
-            chaos = rng.choice(['none', 'api', 'api', 'worker', 'both', 'twice'] + (['database'] if number % 7 == 6 else []))
+            chaos = rng.choice(kinds)
             cycle = {'number': number, 'chaos': chaos, 'pages': len(reachable), 'kills': 0, 'attempts': [], 'at': round(time.time() - started)}
 
             def disturb():
@@ -239,8 +249,8 @@ def main(minutes: float, seed: int, output: Path) -> None:
             agitator = threading.Thread(target=disturb, daemon=True) if chaos != 'none' else None
             if agitator:
                 agitator.start()
-            begin, restore, result = time.time(), False, None
-            for attempt in range(14):
+            begin, restore, result, how = time.time(), False, None, None
+            for attempt in range(20):
                 if stack.worker.poll() is not None:
                     stack.start_worker()
                 if chaos == 'database':
@@ -264,8 +274,9 @@ def main(minutes: float, seed: int, output: Path) -> None:
                 result = answer['done']
                 cycle['attempts'].append(f"{answer['restored'] or 'new'}:{result['run_state']}:{result['reason_code']}")
                 if result['run_state'] == 'completed':
+                    how = 'uninterrupted' if attempt == 0 else 'resumed' if answer['restored'] == 'restored' else 'restarted'
                     break
-                time.sleep(0.5)
+                time.sleep(1.5)
             if agitator:
                 agitator.join()
             if stack.api.poll() is not None:  # killed after its answer
@@ -278,7 +289,7 @@ def main(minutes: float, seed: int, output: Path) -> None:
                 audit = stack.ask({'cmd': 'audit', 'sid': sid, 'owner': stack.owner}) or {}
             except (BrokenPipeError, OSError):
                 audit = {}
-            cycle.update(seconds=round(time.time() - begin, 1), completed=bool(result and result['run_state'] == 'completed'), requests=len(paths),
+            cycle.update(seconds=round(time.time() - begin, 1), completed=bool(result and result['run_state'] == 'completed'), recovered=how or 'stuck', requests=len(paths),
                          missing=sorted(reachable - set(paths)), repeated=repeats, extra_requests=sum(value - 1 for value in repeats.values()),
                          methods=sorted({method for method, _, _ in target.log}), forbidden=sorted(p for p in paths if 'logout' in p or 'delete' in p),
                          audit={key: audit.get(key) for key in ('jobs', 'every_job_has_one_consumed_authorization', 'every_consumed_command_was_human_approved')},
@@ -295,6 +306,8 @@ if __name__ == '__main__':
     parser.add_argument('--minutes', type=float, default=100)
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--output', type=Path, default=OUT / 'soak.json')
+    parser.add_argument('--kinds', nargs='+', default=['none', 'api', 'api', 'worker', 'both', 'twice', 'database'],
+                        choices=['none', 'api', 'worker', 'both', 'twice', 'database'])
     for flag in ('--serve', '--add-session', '--add-owner'):
         parser.add_argument(flag, action='store_true')
     chosen = parser.parse_args()
@@ -306,4 +319,4 @@ if __name__ == '__main__':
         asyncio.run(add_owner())
     else:
         OUT.mkdir(parents=True, exist_ok=True)
-        main(chosen.minutes, chosen.seed, chosen.output)
+        main(chosen.minutes, chosen.seed, chosen.output, chosen.kinds)
