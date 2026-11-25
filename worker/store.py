@@ -39,6 +39,11 @@ class JobStore:
         finally:
             await self.engine.dispose()
 
+    @property
+    def lost(self) -> bool:
+        """The connection holding the advisory lock is gone. It is never replaced: only a restart may retake it."""
+        return self.owner is None or self.owner.closed or self.owner.invalidated
+
     async def get(self, job_id: str) -> dict | None:
         async with self.engine.connect() as conn:
             raw = await conn.scalar(text('SELECT record FROM aria_worker_jobs WHERE job_id = :id'), {'id': job_id})
