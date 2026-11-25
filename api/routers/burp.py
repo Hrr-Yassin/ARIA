@@ -41,7 +41,7 @@ async def capabilities(user: TokenData = Depends(get_current_user)):
 @router.post('/{session_id}/import', dependencies=[Depends(local_connector)])
 async def import_selected(session_id: str, body: Pair, user: TokenData = Depends(get_current_user)):
     session = await get_accessible_session(session_id,user)
-    try: pair = community.inspect_pair(body.url,body.request_b64,body.response_b64,session.get('scope',{}),body.authentication_label)
+    try: pair = community.inspect_pair(body.url,body.request_b64,body.response_b64,session.get('scope',{}),body.authentication_label,retained_only=True)
     except (ValueError,TypeError) as exc: raise HTTPException(422,str(exc)) from None
     return await community.import_pair(session_id,pair)
 

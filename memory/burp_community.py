@@ -19,12 +19,15 @@ from security.http_messages import headers as parse_headers, content_length, res
 LOCKS = {}
 
 
-def inspect_pair(url, request_b64, response_b64, scope, auth_context='anonymous'):
+def inspect_pair(url, request_b64, response_b64, scope, auth_context='anonymous', *, retained_only=False):
     parts = urlsplit(url)
     if parts.scheme != 'http' or parts.port not in {None,80} or parts.username or parts.password or parts.fragment:
         raise ValueError('This release supports explicit HTTP targets on TCP80 only')
     ipaddress.ip_address(parts.hostname)
-    validate_worker_command(shlex.join(['curl','-I',url]), scope)
+    # Storage-only inspection checks the path's scope without treating query
+    # delimiters as command syntax. Replay still checks the complete URL.
+    scope_url = parts._replace(query='').geturl() if retained_only else url
+    validate_worker_command(shlex.join(['curl','-I',scope_url]), scope)
     raw, response = base64.b64decode(request_b64, validate=True), base64.b64decode(response_b64, validate=True)
     if len(raw)>65536 or len(response)>1048576: raise ValueError('Evidence size limit exceeded')
     head, sep, body = raw.partition(b'\r\n\r\n')
