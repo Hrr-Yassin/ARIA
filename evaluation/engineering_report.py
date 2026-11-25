@@ -133,7 +133,7 @@ PARTS = {
     'secrets': lambda: module('integration.secret_scan'),
     'authenticated': lambda: module('evaluation.http_differential_eval', '--set', 'all', '--output', '.local-lab/http-differential.json', output='.local-lab/http-differential.json'),
     'collaboration': collaboration, 'mutations': mutations,
-    'soak_before': lambda: recorded('soak'), 'soak_after': lambda: recorded('soak-after'),
+    'soak_before': lambda: recorded('soak'), 'soak_after': lambda: recorded('soak-after'), 'soak_final': lambda: recorded('soak-final'),
     'pair_old': lambda: recorded('pair-old'), 'pair_new': lambda: recorded('pair-new'),
     'ground_truth': lambda: json.loads((ROOT / 'lab' / 'independent' / 'ground_truth.json').read_text()),
 }
@@ -276,7 +276,8 @@ def derive(raw: dict) -> dict:
         'recovery': {'targets': raw['recovery'].get('targets'), 'restore_of_unknown_outcome': (raw['recovery'].get('uncertain') or {}).get('restore'),
                      'campaign': {key: (raw['recovery'].get('campaign') or {}).get(key) for key in ('state', 'runs_completed', 'calls')},
                      'private_value_copies': (raw['recovery'].get('issues_audit') or {}).get('private_value_copies')},
-        'reliability': {'before': soak_summary(raw['soak_before']), 'after': soak_summary(raw['soak_after']), 'paired': paired(raw['pair_old'], raw['pair_new'])},
+        'reliability': {'before': soak_summary(raw['soak_before']), 'after': soak_summary(raw['soak_after']), 'final': soak_summary(raw['soak_final']),
+                        'paired': paired(raw['pair_old'], raw['pair_new'])},
         'authenticated_analysis': {arm: {key: raw['authenticated']['arms'][arm][key] for key in ('tp', 'fp', 'fn', 'tn')} for arm in raw['authenticated']['arms']},
         'coordination_simulated': {arm: {**value['quality'], 'calls': value['cost']['specialist_calls']} for arm, value in raw['collaboration'].items() if 'quality' in value},
         'mutations': raw['mutations'], 'ceiling': ceiling(raw['ground_truth']), 'suite': raw['suite'], 'sandbox': raw['sandbox'], 'secrets': raw['secrets'],

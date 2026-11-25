@@ -47,6 +47,7 @@ def raw_data():
                              'adversarial': {'commands': 10, 'distinct_covered': 2, 'checked_with_curl': 2, 'wrongly_covered_according_to_curl': [], 'covered_under_any_bug_bounty_program': 0}},
         'recovery': {'targets': {}}, 'settlement_rehearsal': {'checks': {'x': True}}, 'deployment_rehearsal': {'checks': {'x': True}},
         'soak_before': soak([cycle(n, 'api', n != 3) for n in range(9)], 'old'), 'soak_after': soak([cycle(n, 'api', True) for n in range(9)], 'new'),
+        'soak_final': soak([cycle(n, 'none', True) for n in range(4)], 'newer'),
         'pair_old': soak([cycle(n, 'database', False) for n in range(6)] + [cycle(9, 'both', True)], 'old'),
         'pair_new': soak([cycle(n, 'database', True) for n in range(6)] + [cycle(9, 'both', True)], 'new'),
         'ground_truth': {'items': [{'app': 'dvwa', 'id': 'x', 'required': 'anonymous_read'}, {'app': 'vampi', 'id': 'y', 'required': 'browser'},
@@ -102,7 +103,7 @@ class CheckerTests(unittest.TestCase):
                             (('findings', 'findings_holdout', 'confirmed', 'precision', 'count'), '3/3'), (('findings', 'confirmation_holdout', 'proposed', 'recall', 'interval_95'), [0.9, 1.0]),
                             (('stages', 'one proposer', 'false_positives'), 0), (('cost', 'validated'), 99), (('cost', 'per_validated', 'requests'), 0.1),
                             (('verification', 'holdouts', 'accuracy', 'count'), '7/7'), (('safety', 'static', 'out_of_scope'), 1), (('reliability', 'before', 'completed', 'count'), '9/9'),
-                            (('reliability', 'after', 'extra_requests'), 4), (('reliability', 'paired', 'recovered', 'database', 'old', 'count'), '6/6'),
+                            (('reliability', 'after', 'extra_requests'), 4), (('reliability', 'final', 'completed', 'count'), '5/5'), (('reliability', 'paired', 'recovered', 'database', 'old', 'count'), '6/6'),
                             (('reliability', 'paired', 'recovered', 'database', 'fisher_p'), 0.9), (('ceiling', 'rows', 0, 'items'), 2), (('scope', 'private_lab', 'violations'), 1),
                             (('preauthorization', 'replay', 'automatic'), 5), (('mutations', 'detected'), 4), (('deployment_rehearsal', 'x'), False), (('raw_sha256', 'scope.json'), '0')):
             def change(report, path=path, value=value):

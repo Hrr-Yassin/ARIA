@@ -117,7 +117,7 @@ def main(folder: Path) -> int:
                 tally[key] = tally.get(key, 0) + 1
     same_rate('verification on holdouts', report['verification']['holdouts']['accuracy'], tally.get((True, True), 0) + tally.get((False, False), 0), sum(tally.values()))
 
-    for label, name in (('before', 'soak_before'), ('after', 'soak_after')):
+    for label, name in (('before', 'soak_before'), ('after', 'soak_after'), ('final', 'soak_final')):
         cycles, summary = raw[name]['cycles'], report['reliability'][label]
         done = [cycle for cycle in cycles if cycle['completed']]
         same_rate(f'soak {label}', summary['completed'], len(done), len(cycles))

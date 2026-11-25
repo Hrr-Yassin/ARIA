@@ -123,7 +123,7 @@ def text(d: dict) -> str:
               [[label, f"`{item['commit'][:7]}`", f"{item['cycles']} / {item['hours']}", percent(item['completed']), item['kills_or_restarts'], item['requests'],
                 f"{item['extra_requests']} (cycles above one per kill: {item['cycles_with_more_repeats_than_kills']})", f"{item['forbidden_requests']} / {item['non_get_cycles']}",
                 item['authorization_violations'], f"{item['memory_mb']['first_third_median']} → {item['memory_mb']['last_third_median']} MB"]
-               for label, item in (('before', before), ('after', after)) if item['cycles']]),
+               for label, item in (('before', before), ('after', after), ('this commit\'s product code', reliability['final'])) if item['cycles']]),
         '',
         '### Scope enforcement',
         '',
