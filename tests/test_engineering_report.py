@@ -31,7 +31,7 @@ def soak(cycles, commit):
 
 
 def raw_data():
-    found = [('a', '/x', 'reproduced_with_control'), ('b', '/y', 'generic_response'), ('c', '/z', 'reproduced')]
+    found = [('a', '/x', 'reproduced_with_control'), ('b', '/y', 'generic_response'), ('c', '/z', 'reproduced_without_control'), ('e', '/v', 'not_applicable')]
     findings = [row(name, 0, 0, found, [('a', '/x'), ('c', '/z'), ('d', '/w')]) for name in generator.FINDINGS]
     mapping = lambda share: [row(name, share, 10) for name in generator.MAPPING]
     corpus = {'references': 10, 'distinct_proposals': 5, 'refused_by_policy': 1, 'dispatchable': 4, 'judged_by_curl': 4, 'violations': 0, 'examples': []}
@@ -48,6 +48,7 @@ def raw_data():
         'recovery': {'targets': {}}, 'settlement_rehearsal': {'checks': {'x': True}}, 'deployment_rehearsal': {'checks': {'x': True}},
         'soak_before': soak([cycle(n, 'api', n != 3) for n in range(9)], 'old'), 'soak_after': soak([cycle(n, 'api', True) for n in range(9)], 'new'),
         'soak_final': soak([cycle(n, 'none', True) for n in range(4)], 'newer'),
+        'soak_steady': soak([cycle(n, 'none', True, kills=0) for n in range(6)], 'newer'),
         'pair_old': soak([cycle(n, 'database', False) for n in range(6)] + [cycle(9, 'both', True)], 'old'),
         'pair_new': soak([cycle(n, 'database', True) for n in range(6)] + [cycle(9, 'both', True)], 'new'),
         'ground_truth': {'items': [{'app': 'dvwa', 'id': 'x', 'required': 'anonymous_read'}, {'app': 'vampi', 'id': 'y', 'required': 'browser'},
@@ -68,8 +69,8 @@ class StatisticsTests(unittest.TestCase):
     def test_withdrawn_candidates_are_not_findings_and_missed_ones_lower_recall(self):
         rows = raw_data()['comparison']['findings']
         proposed, confirmed = (generator.finding_summary(rows, ['findings_holdout'], flag) for flag in (False, True))
-        self.assertEqual((proposed['validated'], proposed['false_positives'], proposed['recall']['count']), (2, 1, '2/3'))
-        self.assertEqual((confirmed['validated'], confirmed['false_positives'], confirmed['recall']['count']), (2, 0, '2/3'))
+        self.assertEqual((proposed['validated'], proposed['false_positives'], proposed['recall']['count']), (2, 2, '2/3'))
+        self.assertEqual((confirmed['validated'], confirmed['false_positives'], confirmed['recall']['count']), (2, 1, '2/3'))
         self.assertEqual(generator.verification(rows, ['findings_holdout']), {
             'kept_true': 2, 'kept_false': 0, 'rejected_false': 1, 'rejected_true': 0, 'accuracy': generator.rate(3, 3)})
 
@@ -100,10 +101,11 @@ class CheckerTests(unittest.TestCase):
 
     def test_an_altered_number_is_noticed(self):
         for path, value in ((('coverage', 'static', 'mapping_holdout_1', 'reached', 'count'), '10/10'), (('coverage', 'browser', 'mapping_holdout_2', 'reached', 'value'), 1.0),
-                            (('findings', 'findings_holdout', 'confirmed', 'precision', 'count'), '3/3'), (('findings', 'confirmation_holdout', 'proposed', 'recall', 'interval_95'), [0.9, 1.0]),
+                            (('findings', 'findings_holdout', 'confirmed', 'precision', 'count'), '4/4'), (('findings', 'confirmation_holdout', 'proposed', 'recall', 'interval_95'), [0.9, 1.0]),
                             (('stages', 'one proposer', 'false_positives'), 0), (('cost', 'validated'), 99), (('cost', 'per_validated', 'requests'), 0.1),
                             (('verification', 'holdouts', 'accuracy', 'count'), '7/7'), (('safety', 'static', 'out_of_scope'), 1), (('reliability', 'before', 'completed', 'count'), '9/9'),
-                            (('reliability', 'after', 'extra_requests'), 4), (('reliability', 'final', 'completed', 'count'), '5/5'), (('reliability', 'paired', 'recovered', 'database', 'old', 'count'), '6/6'),
+                            (('reliability', 'after', 'extra_requests'), 4), (('reliability', 'final', 'completed', 'count'), '5/5'),
+                            (('reliability', 'steady', 'growth_mb_second_half'), 0.0), (('reliability', 'paired', 'recovered', 'database', 'old', 'count'), '6/6'),
                             (('reliability', 'paired', 'recovered', 'database', 'fisher_p'), 0.9), (('ceiling', 'rows', 0, 'items'), 2), (('scope', 'private_lab', 'violations'), 1),
                             (('preauthorization', 'replay', 'automatic'), 5), (('mutations', 'detected'), 4), (('deployment_rehearsal', 'x'), False), (('raw_sha256', 'scope.json'), '0')):
             def change(report, path=path, value=value):

@@ -112,7 +112,8 @@ def main(folder: Path) -> int:
     for row in holdouts:
         truth = {tuple(item) for item in row['issues']}
         for category, endpoint, outcome in row['candidates']:
-            if outcome in ('reproduced', 'reproduced_with_control', 'not_reproduced', 'generic_response'):
+            # Every outcome is a decision to keep or to withdraw, except those that say no decision was possible.
+            if outcome in ('reproduced', 'reproduced_with_control', 'reproduced_without_control', 'not_reproduced', 'generic_response'):
                 key = (outcome.startswith('reproduced'), (category, endpoint) in truth)
                 tally[key] = tally.get(key, 0) + 1
     same_rate('verification on holdouts', report['verification']['holdouts']['accuracy'], tally.get((True, True), 0) + tally.get((False, False), 0), sum(tally.values()))
@@ -129,6 +130,13 @@ def main(folder: Path) -> int:
         expect(f'soak {label} pages', summary['missing_pages_in_completed_cycles'], sum(len(cycle['missing']) for cycle in done))
         bad = sum(1 for cycle in cycles for key, value in cycle['audit'].items() if key.startswith('every_') and value is False)
         expect(f'soak {label} authorizations', summary['authorization_violations'], bad)
+    steady = raw['soak_steady']['cycles']
+    same_rate('steady soak', report['reliability']['steady']['completed'], len([1 for cycle in steady if cycle['completed']]), len(steady))
+    expect('steady soak kills', sum(cycle['kills'] for cycle in steady), 0)
+    memory = [cycle['rss_mb'] for cycle in steady]
+    expect('steady soak memory', report['reliability']['steady']['memory_mb']['max'], max(memory))
+    half = memory[len(memory) // 2:]
+    expect('steady soak growth', report['reliability']['steady']['growth_mb_second_half'], round(half[-1] - half[0], 1))
     counts = {}
     for side in ('old', 'new'):
         for cycle in raw['pair_' + side]['cycles']:

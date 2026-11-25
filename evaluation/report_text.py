@@ -13,6 +13,15 @@ def percent(item: dict) -> str:
     return f"{item['count']} ({item['value']:.0%}, 95% {low:.0%}–{high:.0%})"
 
 
+def share(item: dict) -> str:
+    """A census, not a sample: no interval."""
+    return f"{item['count']} ({item['value']:.0%})"
+
+
+def chance(value: float) -> str:
+    return '< 0.000001' if value < 1e-6 else f'{value:.6f}'.rstrip('0')
+
+
 def table(head: list[str], rows: list[list]) -> str:
     return '\n'.join(['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head), *('| ' + ' | '.join(str(cell) for cell in row) + ' |' for row in rows)])
 
@@ -112,7 +121,7 @@ def text(d: dict) -> str:
         f"Same harness, seed {paired['seed']} and failure kinds on both versions (`{(paired['old_commit'] or '')[:7]}` with the newer harness, and `{(paired['new_commit'] or '')[:7]}`):",
         '',
         table(['Failure', 'Before: completed', 'After: completed', 'Fisher exact p'],
-              [[kind, percent(item['old']), percent(item['new']), item['fisher_p']] for kind, item in paired['recovered'].items()]),
+              [[kind, percent(item['old']), percent(item['new']), chance(item['fisher_p'])] for kind, item in paired['recovered'].items()]),
         '',
         f"After: {', '.join(f'{count} {how}' for how, count in sorted(paired['how_new'].items()))}. `resumed` continued its checkpoint; `restarted` needed a new run because the last request's "
         'outcome was uncertain, which by design is never repeated without a person.',
@@ -123,7 +132,11 @@ def text(d: dict) -> str:
               [[label, f"`{item['commit'][:7]}`", f"{item['cycles']} / {item['hours']}", percent(item['completed']), item['kills_or_restarts'], item['requests'],
                 f"{item['extra_requests']} (cycles above one per kill: {item['cycles_with_more_repeats_than_kills']})", f"{item['forbidden_requests']} / {item['non_get_cycles']}",
                 item['authorization_violations'], f"{item['memory_mb']['first_third_median']} → {item['memory_mb']['last_third_median']} MB"]
-               for label, item in (('before', before), ('after', after), ('this commit\'s product code', reliability['final'])) if item['cycles']]),
+               for label, item in (('before', before), ('after', after), ('final product code', reliability['final']), ('final, no failures injected', reliability['steady'])) if item['cycles']]),
+        '',
+        f"Memory is meaningful only in the last row, where one API process lived through every cycle: {reliability['steady']['memory_mb']['first_third_median']} → "
+        f"{reliability['steady']['memory_mb']['last_third_median']} MB, {reliability['steady']['growth_mb_second_half']:+} MB over the second half, at most {reliability['steady']['open_files_max']} open files. "
+        'The API keeps one run per engagement in memory; every cycle is a new engagement.',
         '',
         '### Scope enforcement',
         '',
@@ -147,7 +160,7 @@ def text(d: dict) -> str:
         f"Its own projects document {ceiling['documented']} vulnerabilities. Classified by what a tester must be able to do, ARIA's present method (anonymous reads) can demonstrate at most "
         f"{readable['items']} of them ({readable['cumulative']['value']:.1%}):",
         '',
-        table(['Needed capability', 'Items', 'Cumulative'], [[row['capability'].replace('_', ' '), row['items'], percent(row['cumulative'])] for row in ceiling['rows']]),
+        table(['Needed capability', 'Items', 'Cumulative'], [[row['capability'].replace('_', ' '), row['items'], share(row['cumulative'])] for row in ceiling['rows']]),
         '',
         'This is a ceiling by construction, not a result. The measured result requires the installation.',
         '',
