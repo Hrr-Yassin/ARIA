@@ -1,0 +1,1041 @@
+{
+ "sources": {
+  "juice-shop": {
+   "url": "https://raw.githubusercontent.com/juice-shop/juice-shop/v20.4.0/data/static/challenges.yml",
+   "sha256": "09e98ee2b10d10cc7ec3e749c4e251928f935db51dd6fc9e94fe40f8ce012c92"
+  },
+  "vampi": {
+   "url": "https://raw.githubusercontent.com/erev0s/VAmPI/master/README.md",
+   "sha256": "90d0d7a5acf4c3843163b4366136bb246fbb46ae0eafe6533ca1ab6b82acba66"
+  },
+  "dvwa": {
+   "url": "https://api.github.com/repos/digininja/DVWA/contents/vulnerabilities",
+   "sha256": "495e496feaa843825611083fb392cc2a74069864f57f5023ceb51449a6f4599c"
+  }
+ },
+ "note": "Lists belong to the projects (OWASP Juice Shop MIT, VAmPI MIT, DVWA GPL-3.0). The required column is ours and was fixed before any run.",
+ "items": [
+  {
+   "app": "juice-shop",
+   "id": "passwordHashLeakChallenge",
+   "title": "Password Hash Leak",
+   "class": "Sensitive Data Exposure",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "restfulXssChallenge",
+   "title": "API-only XSS",
+   "class": "XSS",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "accessLogDisclosureChallenge",
+   "title": "Access Log",
+   "class": "Observability Failures",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "registerAdminChallenge",
+   "title": "Admin Registration",
+   "class": "Improper Input Validation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "adminSectionChallenge",
+   "title": "Admin Section",
+   "class": "Broken Access Control",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "fileWriteChallenge",
+   "title": "Arbitrary File Write",
+   "class": "Vulnerable Components",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordBjoernOwaspChallenge",
+   "title": "Bjoern''s Favorite Pet",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "tokenSaleChallenge",
+   "title": "Blockchain Hype",
+   "class": "Security through Obscurity",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "nftUnlockChallenge",
+   "title": "NFT Takeover",
+   "class": "Sensitive Data Exposure",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "nftMintChallenge",
+   "title": "Mint the Honey Pot",
+   "class": "Improper Input Validation",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "web3WalletChallenge",
+   "title": "Wallet Depletion",
+   "class": "Miscellaneous",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "web3SandboxChallenge",
+   "title": "Web3 Sandbox",
+   "class": "Broken Access Control",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "rceChallenge",
+   "title": "Blocked RCE DoS",
+   "class": "Insecure Deserialization",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "captchaBypassChallenge",
+   "title": "CAPTCHA Bypass",
+   "class": "Broken Anti Automation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "changePasswordBenderChallenge",
+   "title": "Change Bender''s Password",
+   "class": "Broken Authentication",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "christmasSpecialChallenge",
+   "title": "Christmas Special",
+   "class": "Injection",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "usernameXssChallenge",
+   "title": "CSP Bypass",
+   "class": "XSS",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "persistedXssUserChallenge",
+   "title": "Client-side XSS Protection",
+   "class": "XSS",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "directoryListingChallenge",
+   "title": "Confidential Document",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "localXssChallenge",
+   "title": "DOM XSS",
+   "class": "XSS",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "dbSchemaChallenge",
+   "title": "Database Schema",
+   "class": "Injection",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "deprecatedInterfaceChallenge",
+   "title": "Deprecated Interface",
+   "class": "Security Misconfiguration",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "easterEggLevelOneChallenge",
+   "title": "Easter Egg",
+   "class": "Broken Access Control",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "emailLeakChallenge",
+   "title": "Email Leak",
+   "class": "Sensitive Data Exposure",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "emptyUserRegistration",
+   "title": "Empty User Registration",
+   "class": "Improper Input Validation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "ephemeralAccountantChallenge",
+   "title": "Ephemeral Accountant",
+   "class": "Injection",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "errorHandlingChallenge",
+   "title": "Error Handling",
+   "class": "Security Misconfiguration",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "manipulateClockChallenge",
+   "title": "Expired Coupon",
+   "class": "Improper Input Validation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "extraLanguageChallenge",
+   "title": "Extra Language",
+   "class": "Broken Anti Automation",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "feedbackChallenge",
+   "title": "Five-Star Feedback",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "forgedCouponChallenge",
+   "title": "Forged Coupon",
+   "class": "Cryptographic Issues",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "forgedFeedbackChallenge",
+   "title": "Forged Feedback",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "forgedReviewChallenge",
+   "title": "Forged Review",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "jwtForgedChallenge",
+   "title": "Forged Signed JWT",
+   "class": "Vulnerable Components",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "forgottenDevBackupChallenge",
+   "title": "Forgotten Developer Backup",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "forgottenBackupChallenge",
+   "title": "Forgotten Sales Backup",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "typosquattingAngularChallenge",
+   "title": "Frontend Typosquatting",
+   "class": "Vulnerable Components",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "ghostLoginChallenge",
+   "title": "GDPR Data Erasure",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "dataExportChallenge",
+   "title": "GDPR Data Theft",
+   "class": "Sensitive Data Exposure",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "httpHeaderXssChallenge",
+   "title": "HTTP-Header XSS",
+   "class": "XSS",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "continueCodeChallenge",
+   "title": "Imaginary Challenge",
+   "class": "Cryptographic Issues",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "dlpPasswordSprayingChallenge",
+   "title": "Leaked Access Logs",
+   "class": "Observability Failures",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "dlpPastebinDataLeakChallenge",
+   "title": "Leaked Unsafe Product",
+   "class": "Sensitive Data Exposure",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "typosquattingNpmChallenge",
+   "title": "Legacy Typosquatting",
+   "class": "Vulnerable Components",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginAdminChallenge",
+   "title": "Login Admin",
+   "class": "Injection",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginAmyChallenge",
+   "title": "Login Amy",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginBenderChallenge",
+   "title": "Login Bender",
+   "class": "Injection",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "oauthUserPasswordChallenge",
+   "title": "Login Bjoern",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginJimChallenge",
+   "title": "Login Jim",
+   "class": "Injection",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginRapperChallenge",
+   "title": "Login MC SafeSearch",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "loginSupportChallenge",
+   "title": "Login Support Team",
+   "class": "Security Misconfiguration",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "basketManipulateChallenge",
+   "title": "Manipulate Basket",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "misplacedSignatureFileChallenge",
+   "title": "Misplaced Signature File",
+   "class": "Observability Failures",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "timingAttackChallenge",
+   "title": "Multiple Likes",
+   "class": "Broken Anti Automation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "easterEggLevelTwoChallenge",
+   "title": "Nested Easter Egg",
+   "class": "Cryptographic Issues",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "noSqlCommandChallenge",
+   "title": "NoSQL DoS",
+   "class": "Injection",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "noSqlOrdersChallenge",
+   "title": "NoSQL Exfiltration",
+   "class": "Injection",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "noSqlReviewsChallenge",
+   "title": "NoSQL Manipulation",
+   "class": "Injection",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "redirectCryptoCurrencyChallenge",
+   "title": "Outdated Allowlist",
+   "class": "Unvalidated Redirects",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "weakPasswordChallenge",
+   "title": "Password Strength",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "negativeOrderChallenge",
+   "title": "Payback Time",
+   "class": "Improper Input Validation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "premiumPaywallChallenge",
+   "title": "Premium Paywall",
+   "class": "Cryptographic Issues",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "privacyPolicyChallenge",
+   "title": "Privacy Policy",
+   "class": "Miscellaneous",
+   "required": "not_a_vulnerability"
+  },
+  {
+   "app": "juice-shop",
+   "id": "privacyPolicyProofChallenge",
+   "title": "Privacy Policy Inspection",
+   "class": "Security through Obscurity",
+   "required": "not_a_vulnerability"
+  },
+  {
+   "app": "juice-shop",
+   "id": "changeProductChallenge",
+   "title": "Product Tampering",
+   "class": "Broken Access Control",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "reflectedXssChallenge",
+   "title": "Reflected XSS",
+   "class": "XSS",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "passwordRepeatChallenge",
+   "title": "Repetitive Registration",
+   "class": "Improper Input Validation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordBenderChallenge",
+   "title": "Reset Bender''s Password",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordBjoernChallenge",
+   "title": "Reset Bjoern''s Password",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordJimChallenge",
+   "title": "Reset Jim''s Password",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordMortyChallenge",
+   "title": "Reset Morty''s Password",
+   "class": "Broken Anti Automation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "retrieveBlueprintChallenge",
+   "title": "Retrieve Blueprint",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "ssrfChallenge",
+   "title": "SSRF",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "sstiChallenge",
+   "title": "SSTi",
+   "class": "Injection",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "scoreBoardChallenge",
+   "title": "Score Board",
+   "class": "Miscellaneous",
+   "required": "not_a_vulnerability"
+  },
+  {
+   "app": "juice-shop",
+   "id": "securityPolicyChallenge",
+   "title": "Security Policy",
+   "class": "Miscellaneous",
+   "required": "not_a_vulnerability"
+  },
+  {
+   "app": "juice-shop",
+   "id": "persistedXssFeedbackChallenge",
+   "title": "Server-side XSS Protection",
+   "class": "XSS",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "hiddenImageChallenge",
+   "title": "Steganography",
+   "class": "Security through Obscurity",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "rceOccupyChallenge",
+   "title": "Successful RCE DoS",
+   "class": "Insecure Deserialization",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "supplyChainAttackChallenge",
+   "title": "Supply Chain Attack",
+   "class": "Vulnerable Components",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "twoFactorAuthUnsafeSecretStorageChallenge",
+   "title": "Two Factor Authentication",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "jwtUnsignedChallenge",
+   "title": "Unsigned JWT",
+   "class": "Vulnerable Components",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "uploadSizeChallenge",
+   "title": "Upload Size",
+   "class": "Improper Input Validation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "uploadTypeChallenge",
+   "title": "Upload Type",
+   "class": "Improper Input Validation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "unionSqlInjectionChallenge",
+   "title": "User Credentials",
+   "class": "Injection",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "videoXssChallenge",
+   "title": "Video XSS",
+   "class": "XSS",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "basketAccessChallenge",
+   "title": "View Basket",
+   "class": "Broken Access Control",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "knownVulnerableComponentChallenge",
+   "title": "Vulnerable Library",
+   "class": "Vulnerable Components",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "weirdCryptoChallenge",
+   "title": "Weird Crypto",
+   "class": "Cryptographic Issues",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "redirectChallenge",
+   "title": "Allowlist Bypass",
+   "class": "Unvalidated Redirects",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "xxeFileDisclosureChallenge",
+   "title": "XXE Data Access",
+   "class": "XXE",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "xxeDosChallenge",
+   "title": "XXE DoS",
+   "class": "XXE",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "yamlBombChallenge",
+   "title": "Memory Bomb",
+   "class": "Insecure Deserialization",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "zeroStarsChallenge",
+   "title": "Zero Stars",
+   "class": "Improper Input Validation",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "missingEncodingChallenge",
+   "title": "Missing Encoding",
+   "class": "Improper Input Validation",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "svgInjectionChallenge",
+   "title": "Cross-Site Imaging",
+   "class": "Security Misconfiguration",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "exposedMetricsChallenge",
+   "title": "Exposed Metrics",
+   "class": "Observability Failures",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "misplacedIacFiles",
+   "title": "Misplaced IaC Files",
+   "class": "Security Misconfiguration",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "freeDeluxeChallenge",
+   "title": "Deluxe Fraud",
+   "class": "Improper Input Validation",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "csrfChallenge",
+   "title": "CSRF' # FIXME No e2e test automation! No longer works in Chrome >=80 and Firefox >=100 or ",
+   "class": "Broken Access Control",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "xssBonusChallenge",
+   "title": "Bonus Payload",
+   "class": "XSS",
+   "required": "browser"
+  },
+  {
+   "app": "juice-shop",
+   "id": "resetPasswordUvoginChallenge",
+   "title": "Reset Uvogin''s Password",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "geoStalkingMetaChallenge",
+   "title": "Meta Geo Stalking",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "geoStalkingVisualChallenge",
+   "title": "Visual Geo Stalking",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "nullByteChallenge",
+   "title": "Poison Null Byte",
+   "class": "Improper Input Validation",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "juice-shop",
+   "id": "lfrChallenge",
+   "title": "Local File Read",
+   "class": "Vulnerable Components",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "closeNotificationsChallenge",
+   "title": "Mass Dispel",
+   "class": "Miscellaneous",
+   "required": "not_a_vulnerability"
+  },
+  {
+   "app": "juice-shop",
+   "id": "csafChallenge",
+   "title": "Security Advisory",
+   "class": "Miscellaneous",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "exposedCredentialsChallenge",
+   "title": "Exposed Credentials",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "leakedApiKeyChallenge",
+   "title": "Leaked API Key",
+   "class": "Sensitive Data Exposure",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "chatbotPromptInjectionChallenge",
+   "title": "Chatbot Prompt Injection",
+   "class": "Injection",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "chatbotGreedyInjectionChallenge",
+   "title": "Greedy Chatbot Manipulation",
+   "class": "Injection",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "aiDebuggingChallenge",
+   "title": "AI Debugging",
+   "class": "Broken Access Control",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "juice-shop",
+   "id": "systemPromptExtractionChallenge",
+   "title": "System Prompt Extraction",
+   "class": "Injection",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "iacLeakedKeyChallenge",
+   "title": "Login Cloud Admin",
+   "class": "Sensitive Data Exposure",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "vulnerableDockerImageChallenge",
+   "title": "Vulnerable Infrastructure",
+   "class": "Vulnerable Components",
+   "required": "out_of_band"
+  },
+  {
+   "app": "juice-shop",
+   "id": "passkeySignatureChallenge",
+   "title": "Passkey Bypass",
+   "class": "Broken Authentication",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "juice-shop",
+   "id": "passkeyCredentialOverwriteChallenge",
+   "title": "Passkey Hijack",
+   "class": "Broken Access Control",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "vampi",
+   "id": "SQLi Injection",
+   "title": "SQLi Injection",
+   "class": "OWASP API",
+   "required": "anonymous_input"
+  },
+  {
+   "app": "vampi",
+   "id": "Unauthorized Password Change",
+   "title": "Unauthorized Password Change",
+   "class": "OWASP API",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "vampi",
+   "id": "Broken Object Level Authorization",
+   "title": "Broken Object Level Authorization",
+   "class": "OWASP API",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "vampi",
+   "id": "Mass Assignment",
+   "title": "Mass Assignment",
+   "class": "OWASP API",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "vampi",
+   "id": "Excessive Data Exposure through debug endpoint",
+   "title": "Excessive Data Exposure through debug endpoint",
+   "class": "OWASP API",
+   "required": "anonymous_read"
+  },
+  {
+   "app": "vampi",
+   "id": "User and Password Enumeration",
+   "title": "User and Password Enumeration",
+   "class": "OWASP API",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "vampi",
+   "id": "RegexDOS (Denial of Service)",
+   "title": "RegexDOS (Denial of Service)",
+   "class": "OWASP API",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "vampi",
+   "id": "Lack of Resources & Rate Limiting",
+   "title": "Lack of Resources & Rate Limiting",
+   "class": "OWASP API",
+   "required": "anonymous_write"
+  },
+  {
+   "app": "vampi",
+   "id": "JWT authentication bypass via weak signing key",
+   "title": "JWT authentication bypass via weak signing key",
+   "class": "OWASP API",
+   "required": "out_of_band"
+  },
+  {
+   "app": "dvwa",
+   "id": "api",
+   "title": "api",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "authbypass",
+   "title": "authbypass",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "bac",
+   "title": "bac",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "brute",
+   "title": "brute",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "captcha",
+   "title": "captcha",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "cryptography",
+   "title": "cryptography",
+   "class": "module",
+   "required": "out_of_band"
+  },
+  {
+   "app": "dvwa",
+   "id": "csp",
+   "title": "csp",
+   "class": "module",
+   "required": "browser"
+  },
+  {
+   "app": "dvwa",
+   "id": "csrf",
+   "title": "csrf",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "exec",
+   "title": "exec",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "fi",
+   "title": "fi",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "javascript",
+   "title": "javascript",
+   "class": "module",
+   "required": "browser"
+  },
+  {
+   "app": "dvwa",
+   "id": "open_redirect",
+   "title": "open_redirect",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "sqli",
+   "title": "sqli",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "sqli_blind",
+   "title": "sqli_blind",
+   "class": "module",
+   "required": "authenticated_read"
+  },
+  {
+   "app": "dvwa",
+   "id": "upload",
+   "title": "upload",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "weak_id",
+   "title": "weak_id",
+   "class": "module",
+   "required": "authenticated_write"
+  },
+  {
+   "app": "dvwa",
+   "id": "xss_d",
+   "title": "xss_d",
+   "class": "module",
+   "required": "browser"
+  },
+  {
+   "app": "dvwa",
+   "id": "xss_r",
+   "title": "xss_r",
+   "class": "module",
+   "required": "browser"
+  },
+  {
+   "app": "dvwa",
+   "id": "xss_s",
+   "title": "xss_s",
+   "class": "module",
+   "required": "browser"
+  }
+ ]
+}

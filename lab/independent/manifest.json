@@ -1,0 +1,197 @@
+{
+ "schema": "aria.independent-lab.v1",
+ "purpose": "Isolated evaluation of ARIA against intentionally vulnerable applications. Loopback only, inside a network namespace without interfaces or routes.",
+ "images": {
+  "juice-shop": {
+   "reference": "docker.io/bkimminich/juice-shop:v20.4.0",
+   "index_digest": "sha256:9bbaecc41791f00b002bc65931cc5ff355fbdb941fa72b06558c18dace43197b",
+   "platform_digest": "sha256:6b58d89575bde8a992907a066ddf22213bcaab7e55c26b17702ca0a8e5b28c57",
+   "config_digest": "sha256:070018bdc2042935e114201e4c03123692e60f99a972e971a73a569710b1cad6",
+   "platform": "linux/amd64",
+   "created": "2026-11-08T18:47:42.67489315Z",
+   "compressed_mb": 119.5,
+   "layers": 24,
+   "user": "65532",
+   "ports": [
+    "3000/tcp"
+   ],
+   "labels": {
+    "org.opencontainers.image.licenses": "MIT",
+    "org.opencontainers.image.revision": "266448a",
+    "org.opencontainers.image.source": "https://github.com/juice-shop/juice-shop",
+    "org.opencontainers.image.title": "OWASP Juice Shop",
+    "org.opencontainers.image.url": "https://owasp-juice.shop",
+    "org.opencontainers.image.vendor": "Open Worldwide Application Security Project",
+    "org.opencontainers.image.version": "20.4.0-SNAPSHOT"
+   },
+   "official_source": "README of github.com/juice-shop/juice-shop names bkimminich/juice-shop; image labels: OWASP, source and revision",
+   "provenance": "SLSA build provenance attached; not cosign-signed"
+  },
+  "vampi": {
+   "reference": "docker.io/erev0s/vampi:latest",
+   "index_digest": "sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12",
+   "platform_digest": "sha256:7ba0b0a8a2f2a33059054b13c98e932c3102687bd3f687df8952e36575927f1b",
+   "config_digest": "sha256:d7394e7e4d2a5772ec29d8e7fb30add21564aaac0c510c12ff28834b270b0d70",
+   "platform": "linux/amd64",
+   "created": "2026-04-07T20:03:18.463246876Z",
+   "compressed_mb": 43.0,
+   "layers": 8,
+   "user": "root",
+   "ports": [],
+   "labels": {},
+   "official_source": "README of github.com/erev0s/VAmPI names erev0s/vampi",
+   "provenance": "SLSA build provenance attached; not cosign-signed"
+  },
+  "dvwa": {
+   "reference": "ghcr.io/digininja/dvwa:latest",
+   "index_digest": "sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115",
+   "platform_digest": "sha256:dac25485c8e1e4b730109398140671991417b7a4ea56d443e113aba6412586a1",
+   "config_digest": "sha256:3ee612cf78bbccc98397775a2bb44ef5493914c7779112ab86f6f5c0961b9354",
+   "platform": "linux/amd64",
+   "created": "2026-11-17T09:30:48.343768753Z",
+   "compressed_mb": 212.6,
+   "layers": 20,
+   "user": "root",
+   "ports": [
+    "80/tcp"
+   ],
+   "labels": {
+    "org.opencontainers.image.licenses": "gpl-3.0",
+    "org.opencontainers.image.source": "https://github.com/digininja/DVWA"
+   },
+   "official_source": "compose.yml of github.com/digininja/DVWA names ghcr.io/digininja/dvwa:latest",
+   "provenance": "SLSA build provenance attached; not cosign-signed"
+  },
+  "mariadb": {
+   "reference": "docker.io/library/mariadb:10",
+   "index_digest": "sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7",
+   "platform_digest": "sha256:5d60ca6129f939453472f4ed385c54820ec57f3aa384a8646619f9bc0e3b5eab",
+   "config_digest": "sha256:ec2fa140aa0c2c511ac51c8d1d9b312d0172f620acbb0469475ef1aec783195a",
+   "platform": "linux/amd64",
+   "created": "2026-11-20T03:29:26.943789624Z",
+   "compressed_mb": 104.5,
+   "layers": 8,
+   "user": "root",
+   "ports": [
+    "3306/tcp"
+   ],
+   "labels": {
+    "org.opencontainers.image.licenses": "GPL-2.0",
+    "org.opencontainers.image.source": "https://github.com/MariaDB/mariadb-docker",
+    "org.opencontainers.image.title": "MariaDB Database",
+    "org.opencontainers.image.url": "https://github.com/MariaDB/mariadb-docker",
+    "org.opencontainers.image.vendor": "MariaDB Community",
+    "org.opencontainers.image.version": "10.11.19"
+   },
+   "official_source": "compose.yml of github.com/digininja/DVWA names docker.io/library/mariadb:10 (Docker official image)",
+   "provenance": "SLSA build provenance attached; not cosign-signed"
+  }
+ },
+ "network": {
+  "mode": "none",
+  "interfaces": [
+   "lo"
+  ],
+  "published_ports": [],
+  "bridges_created": 0,
+  "firewall_changes": 0,
+  "dns": "none",
+  "egress": "impossible: the namespace has no route",
+  "access": "curl and the oracles enter the container network namespace with \"podman unshare nsenter --net\"; nothing on the host listens"
+ },
+ "containers": {
+  "juice-shop": {
+   "image": "juice-shop",
+   "port": 3000,
+   "environment": {},
+   "memory_mb": 1024,
+   "memory_swap_mb": 1024,
+   "cpus": 1,
+   "pids": 256,
+   "cap_add": []
+  },
+  "vampi": {
+   "image": "vampi",
+   "port": 5000,
+   "environment": {
+    "vulnerable": "1",
+    "tokentimetolive": "3600"
+   },
+   "memory_mb": 256,
+   "memory_swap_mb": 256,
+   "cpus": 1,
+   "pids": 256,
+   "cap_add": []
+  },
+  "vampi-control": {
+   "image": "vampi",
+   "port": 5000,
+   "environment": {
+    "vulnerable": "0",
+    "tokentimetolive": "3600"
+   },
+   "memory_mb": 256,
+   "memory_swap_mb": 256,
+   "cpus": 1,
+   "pids": 256,
+   "cap_add": []
+  },
+  "dvwa": {
+   "image": "dvwa",
+   "port": 80,
+   "environment": {
+    "DB_SERVER": "127.0.0.1"
+   },
+   "companion": "dvwa-db",
+   "memory_mb": 512,
+   "memory_swap_mb": 512,
+   "cpus": 1,
+   "pids": 256,
+   "cap_add": [
+    "CHOWN",
+    "SETUID",
+    "SETGID",
+    "DAC_OVERRIDE",
+    "NET_BIND_SERVICE",
+    "FOWNER"
+   ]
+  },
+  "dvwa-db": {
+   "image": "mariadb",
+   "port": 3306,
+   "environment": {
+    "MARIADB_ROOT_PASSWORD": "dvwa",
+    "MARIADB_DATABASE": "dvwa",
+    "MARIADB_USER": "dvwa",
+    "MARIADB_PASSWORD": "p@ssw0rd"
+   },
+   "memory_mb": 512,
+   "memory_swap_mb": 512,
+   "cpus": 1,
+   "pids": 256,
+   "cap_add": [
+    "CHOWN",
+    "SETUID",
+    "SETGID",
+    "DAC_OVERRIDE",
+    "FOWNER"
+   ]
+  }
+ },
+ "security": {
+  "rootless": true,
+  "cap_drop": "ALL",
+  "no_new_privileges": true,
+  "restart": "no",
+  "volumes": [],
+  "host_mounts": [],
+  "privileged": false
+ },
+ "requirements": {
+  "download_mb": 480,
+  "disk_mb_estimate": 2000,
+  "peak_memory_mb": 1024,
+  "note": "Applications run one at a time. Host had 17 GB disk and 7 GB memory available on 2026-11-25."
+ },
+ "removal": "python lab/independent/lab.py remove --approve <manifest sha256>"
+}
