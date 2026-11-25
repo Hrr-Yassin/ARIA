@@ -46,7 +46,8 @@ class Origin(Strict):
     def private_address(cls, value: str) -> str:
         address = ipaddress.ip_address(value)  # names could resolve elsewhere later
         if str(address) != value or not (address.is_private or address.is_loopback) or address.is_unspecified or address.is_multicast \
-                or address.is_link_local or address.is_reserved:
+                or address.is_link_local or (address.is_reserved and not address.is_loopback) \
+                or getattr(address, 'ipv4_mapped', None) is not None:  # a second spelling of the same host
             raise ValueError('Name a laboratory host by its canonical private IP address')
         return value
 

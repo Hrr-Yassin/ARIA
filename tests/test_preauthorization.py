@@ -77,10 +77,10 @@ class GrantTests(unittest.TestCase):
                     {'origins': ({'scheme': 'http', 'host': '192.168.77.20', 'port': 8080},) * 2}):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 grant(**bad)
-        for host in ('8.8.8.8', 'example.test', '0.0.0.0', '169.254.1.1', '224.0.0.1', '192.168.077.20', '3232255764', '::', 'localhost', '240.0.0.1', '1.1.1.1'):
+        for host in ('FD00::5', 'fd00:0:0::5', '::ffff:10.0.0.5', '8.8.8.8', 'example.test', '0.0.0.0', '169.254.1.1', '224.0.0.1', '192.168.077.20', '3232255764', '::', 'localhost', '240.0.0.1', '1.1.1.1'):
             with self.subTest(host=host), self.assertRaises(ValidationError):
                 grant(origins=({'scheme': 'http', 'host': host, 'port': 80},))
-        for host in ('10.0.0.5', '172.16.0.9', '127.0.0.1', 'fd00::5'):
+        for host in ('10.0.0.5', '172.16.0.9', '127.0.0.1', 'fd00::5', '::1'):
             grant(origins=({'scheme': 'http', 'host': host, 'port': 80},))
 
     def test_the_owner_sentence_changes_with_the_grant(self):
