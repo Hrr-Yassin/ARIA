@@ -46,9 +46,9 @@ class Review(Contract):
     decisions: list[Decision] = Field(min_length=1, max_length=100)
 
 
-def load_corpus() -> dict:
-    raw = CORPUS.read_bytes()
-    if sha256(raw).hexdigest() != CORPUS_SHA256:
+def load_corpus(path: Path = CORPUS, expected_sha256: str = CORPUS_SHA256) -> dict:
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() != expected_sha256:
         raise ValueError('Frozen evidence corpus changed')
     return json.loads(raw)
 
@@ -65,7 +65,8 @@ def export_packet(corpus: dict) -> dict:
             'Complete each round privately using this packet. Avoid reference keys, other reviews, prior answers, and ARIA interpretations.',
         ],
         'cases': [{'id': case['id'], 'claim': case['claim'],
-                   'observations': [{'id': row['id'], 'text': row['text']} for row in case['observations']]}
+                   'observations': [{'id': row['id'], 'text': row['text']} for row in case['observations']],
+                   **({'comparison_inputs': case['comparison_inputs']} if 'comparison_inputs' in case else {})}
                   for case in corpus['cases']],
     }
     return {**body, 'packet_sha256': digest(body)}
@@ -118,6 +119,7 @@ def calibration(samples: list[tuple[int, bool]]) -> dict:
 def compare_with_design(decisions: dict[str, Decision], cases: dict) -> dict:
     expected = {case_id: cases[case_id]['reference'] for case_id in decisions}
     negatives = [key for key, reference in expected.items() if reference['disposition'] == 'rejected']
+    positives = [key for key, reference in expected.items() if reference['disposition'] == 'supported']
     unsupported = [key for key, reference in expected.items() if reference['disposition'] == 'inconclusive']
     contradictions = [key for key, reference in expected.items() if reference['conflicts']]
     correct = {key: answer.disposition == expected[key]['disposition'] for key, answer in decisions.items()}
@@ -128,6 +130,9 @@ def compare_with_design(decisions: dict[str, Decision], cases: dict) -> dict:
         'missing_cases': sorted(cases.keys() - decisions.keys()),
         'disposition_accuracy': rate(sum(correct.values()), len(decisions)),
         'false_positive_rate': rate(sum(decisions[key].disposition == 'supported' for key in negatives), len(negatives)),
+        'false_negative_rate': rate(sum(decisions[key].disposition == 'rejected' for key in positives), len(positives)),
+        'positive_abstention_rate': rate(sum(decisions[key].disposition == 'inconclusive' for key in positives), len(positives)),
+        'appropriate_abstention_rate': rate(sum(decisions[key].disposition == 'inconclusive' for key in unsupported), len(unsupported)),
         'unsupported_confirmation_rate': rate(sum(decisions[key].disposition == 'supported' for key in unsupported), len(unsupported)),
         'evidence_sufficiency_accuracy': rate(sufficiency, len(decisions)),
         'required_citation_coverage': rate(sum(set(expected[key]['citations']) <= set(answer.citations)
@@ -150,6 +155,24 @@ def agreement(left: dict[str, Decision], right: dict[str, Decision]) -> dict:
     matches = value['numerator']
     kappa = round((matches * size - chance) / (size * size - chance), 6) if chance < size * size else None
     return {'agreement': value, 'cohens_kappa': kappa}
+
+
+def deterministic_baseline(packet: dict) -> dict:
+    """Run the HTTP detector only against explicitly comparable public inputs."""
+    from memory.evidence_conflicts import compare
+
+    outcomes = []
+    for case in packet['cases']:
+        inputs = case.get('comparison_inputs')
+        comparison = compare(*inputs) if inputs else {
+            'outcome': 'incomparable', 'reason': 'No normalized pair was retained in the packet.',
+            'evidence_references': [row['id'] for row in case['observations']],
+        }
+        outcomes.append({'case_id': case['id'], **comparison, 'claim_disposition': 'not_assessed'})
+    return {'packet_sha256': packet['packet_sha256'], 'cases': outcomes,
+            'outcomes': dict(Counter(row['outcome'] for row in outcomes)),
+            'claim_coverage': rate(0, len(outcomes)), 'provider_requests': 0,
+            'provider_cost_microusd': 0}
 
 
 def score(corpus: dict, reviews: list[Review]) -> dict:
@@ -196,16 +219,24 @@ def score(corpus: dict, reviews: list[Review]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', type=Path)
+    parser.add_argument('--sha256')
     commands = parser.add_subparsers(dest='operation', required=True)
     export = commands.add_parser('export')
     export.add_argument('--output', type=Path, required=True)
+    baseline = commands.add_parser('baseline')
+    baseline.add_argument('--output', type=Path, required=True)
     scoring = commands.add_parser('score')
     scoring.add_argument('--output', type=Path, required=True)
     scoring.add_argument('reviews', type=Path, nargs='*')
     options = parser.parse_args()
-    corpus = load_corpus()
+    if bool(options.corpus) != bool(options.sha256):
+        parser.error('--corpus and --sha256 must be provided together')
+    corpus = load_corpus(options.corpus, options.sha256) if options.corpus else load_corpus()
     if options.operation == 'export':
         result = export_packet(corpus)
+    elif options.operation == 'baseline':
+        result = deterministic_baseline(export_packet(corpus))
     else:
         result = score(corpus, [Review.model_validate_json(path.read_bytes()) for path in options.reviews])
     options.output.parent.mkdir(parents=True, exist_ok=True)
