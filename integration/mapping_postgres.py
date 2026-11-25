@@ -57,7 +57,7 @@ def issues():
 
 class Target:
     def __init__(self, routes):
-        self.log, outer = [], self
+        self.log, self.routes, outer = [], routes, self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -65,7 +65,7 @@ class Target:
 
             def do_GET(self):
                 outer.log.append((self.command, self.path, time.time()))
-                reply = routes.get(self.path, (404, 'missing'))
+                reply = outer.routes.get(self.path, (404, 'missing'))
                 if reply == 'slow':
                     time.sleep(6)
                     reply = page('/after-slow')
@@ -135,7 +135,9 @@ async def worker_phase() -> None:
     store = JobStore(os.environ['WORKER_DATABASE_URL'])
     await store.open()
     service = WorkerService(store, ProcessRuntime(), ['127.0.0.0/8'], json.loads(os.environ['FIXTURE_PORTS']))
+    await service.recover()  # as the worker does at startup: cancel, never resume
     sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(('127.0.0.1', int(os.environ['WORKER_PORT'])))
     server = uvicorn.Server(uvicorn.Config(create_app(service, os.environ['KALI_AGENT_TOKEN']), loop='none', log_level='error'))
     print('READY', flush=True)
