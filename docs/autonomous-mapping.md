@@ -86,17 +86,33 @@ The sweeps found five rules that no test protected; those tests were added. The 
 - Objects named in a query parameter got an unrelated control.
 - The first browser test reported a leaked process; it had matched its own shell.
 
+## Defects found by the reliability soak, and repaired
+
+Random SIGKILLs of the API and worker and PostgreSQL restarts, on real services:
+
+| Defect | Effect before | Now |
+| --- | --- | --- |
+| A run that ended while storage was down kept its last saved state, `active` | The engagement could neither start nor restore until the API restarted | Its end is saved when storage returns; a start or restore settles it first |
+| Jobs of unknown outcome were settled only at startup | A worker that returned later left the engagement fenced | Settled when the worker answers; never submits, leaves live jobs alone |
+| A worker outage before dispatch was reported as an unknown outcome | Not restorable although nothing was sent | `worker_unavailable`, restorable |
+| A worker that lost its database lock answered 503 until someone noticed | No service manager could restart it | It stops, so it is restarted; recovery cancels what it left |
+| A worker outage while reading receipts ended the run as failed | A campaign could not recover | Interrupted and restorable |
+| (review) A run cancelled during a storage outage was restorable | A campaign could have resumed work the owner stopped | Cancelled stays cancelled |
+
+A request whose outcome is uncertain still needs a person. Numbers: [engineering-report.md](engineering-report.md).
+
 ## Limits
 
 - Anonymous only. No session, identity comparison or replay is automated, so broken object-level access between accounts is not tested.
 - Deterministic heuristics, not reasoning. No real model was used.
+- The state-change rule knows English verbs. A GET link that changes state under another name (`/supprimer/5`) is proposed like any page; today a person sees it before it is sent.
 - Template-literal extraction gave no gain on holdout 2. XML, French field names and event streams are missed. A debug page served for every path is wrongly rejected as generic (predicted).
 - The renderer has CPU, file and time limits but no memory limit.
 - Under `AUTO_RISK_THRESHOLD=green_only` or a `sensitive` profile every GET needs an approval, which limits unattended work. That is an owner decision and was not changed.
 
 ## Real model evaluation
 
-Blocked, 0 provider calls. The read-only preflight on 2026-11-25 reports `unknown_usage` (stop latched since the HTTP 429 without a usage receipt) and now also `model_tariff_invalid` because the approved quote expired. Headroom is 27 calls, 348,359 tokens and 48,495 micro-USD, unusable. Clearing it needs the owner: an API rollout that includes the settlement endpoint, a decision on the $0.000315 estimate, and a new approved quote.
+Blocked, 0 provider calls. The read-only preflight on 2026-11-25 reports `unknown_usage` (stop latched since the HTTP 429 without a usage receipt) and now also `model_tariff_invalid` because the approved quote expired. Headroom is 27 calls, 348,359 tokens and 48,495 micro-USD, unusable. Clearing it needs the owner: a decision on the $0.000315 estimate and a new approved quote (`integration/openrouter_recovery.py` prepares both and executes neither without the exact approval). The settlement route is live since the reboot of 2026-11-25; the refreshed price is 2.23 times the approved one.
 
 ## Scores
 

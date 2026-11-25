@@ -1054,3 +1054,15 @@ New sessions persist proposed caps of 100 provider calls, 100,000 reserved token
 - **Real services:** PostgreSQL 16.6, the worker HTTP service and SIGKILLed API processes; 0 requests repeated except the one whose outcome was unknown. The container and the human were simulated.
 - **Not done:** deployment, commit, any lab target, authenticated or multi-identity work, real model calls (blocked: `unknown_usage` and `model_tariff_invalid`, 0 calls).
 - See [docs/autonomous-mapping.md](docs/autonomous-mapping.md).
+
+
+## 2026-11-25 — Reliability, independent laboratory, preauthorization proposal, reproducible report
+
+- **Committed** on `autonoms_pentesters` (local, not pushed): the mapping work above, the fixes below and their evidence. Development moved to the worktree `.local-lab/dev`; the main checkout stays on the deployed commit `a7203e8`.
+- **Disclosure:** edits to `web/index.html` and `web/static/scripts/app.js` were served by the running service from the main checkout for part of the day, without approval. Restored; no restart. A reboot at 15:59 had already started earlier uncommitted work.
+- **Found by soaking real services and repaired:** runs stuck `active` after a storage outage, unknown outcomes settled only at startup, outages before dispatch reported as unknown, a worker without its lock that never stopped. Paired soak: see [docs/engineering-report.md](docs/engineering-report.md).
+- **Independent laboratory:** pinned official images, containers without network, 146 documented items, oracles that share no code with ARIA. Installation awaits approval of one manifest hash ([lab/independent](lab/independent/README.md)).
+- **Preauthorization:** evaluator and shadow measurement on this branch (the gate does not use it); complete wiring only on `preauthorization-proposal`, off by default, awaiting approval.
+- **OpenRouter:** quote refreshed through ARIA, 2.23 times the approved price; C08 settlement prepared and rehearsed, not executed; 0 model calls.
+- **Deployment:** manifest, procedure and rehearsal (deploy, accept, roll back, roll forward) prepared; nothing deployed.
+- **Report:** `python -m evaluation.engineering_report`, checked by `evaluation/check_report.py`, which imports nothing from the project.
