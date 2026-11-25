@@ -7,7 +7,8 @@ from pydantic import Field
 from api.auth import TokenData, get_current_user
 from llm.engagement_budget import ModelLimits, model_accounting
 from memory.team_tasks import (
-    Strict, Reference, CreateTask, MigrateTask, Transition, EvidenceInput, KnowledgeInput, CoverageInput, team_store,
+    Strict, Reference, CreateTask, MigrateTask, Transition, EvidenceInput, KnowledgeInput, CoverageInput,
+    ConflictDisposition, team_store,
 )
 from agents.coordinator_agent import coordinator_agent
 from memory.finding_verification import Candidate, FindingHistory, Review, verification_store
@@ -104,6 +105,12 @@ async def catalog_evidence(session_id: str, body: EvidenceInput, user: TokenData
     return await team_store.catalog(session_id, user.user_id, body)
 
 
+@router.post('/{session_id}/evidence-conflicts/{candidate_id}/disposition')
+async def dispose_evidence_conflict(session_id: str, candidate_id: str, body: ConflictDisposition,
+                                    user: TokenData = Depends(get_current_user)):
+    return await team_store.dispose_conflict(session_id, user.user_id, candidate_id, body)
+
+
 @router.post('/{session_id}/knowledge')
 async def save_knowledge(session_id: str, body: KnowledgeInput, user: TokenData = Depends(get_current_user)):
     return await team_store.knowledge(session_id, user.user_id, body)
@@ -128,6 +135,7 @@ class ReconcileAttempt(Strict):
     attempt_id: str = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=1, max_length=2000)
     evidence: dict = Field(default_factory=dict)
+    method: Literal['reserved', 'provider_receipt'] = 'reserved'
 
 
 @router.post('/{session_id}/model-budget/reconcile')
@@ -145,7 +153,6 @@ class ResumeAccounting(Strict):
 async def resume_model_accounting(session_id: str, body: ResumeAccounting, user: TokenData = Depends(get_current_user)):
     return await model_accounting.resume_if_settled(session_id, user.user_id, body.reason)
 
-    method: Literal['reserved', 'provider_receipt'] = 'reserved'
 
 @router.post('/{session_id}/model-tariff/refresh')
 async def refresh_model_tariff(session_id: str, user: TokenData = Depends(get_current_user)):

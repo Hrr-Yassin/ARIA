@@ -62,13 +62,14 @@ class CorrelationAgent(BaseAgent):
         if not isinstance(claims, list) or not claims:
             return {'rejections': [{'code': 'invalid_review', 'detail': 'The model returned no usable interpretations.'}]}
         correlations = []
+        offered = {record['id'] for record in evidence}
         for claim in claims[:20]:
             if not isinstance(claim, dict):
                 return {'rejections': [{'code': 'invalid_review', 'detail': 'Invalid interpretation or citations'}]}
             finding = claim.get('finding')
             refs = claim.get('evidence_references', [])
             if (not isinstance(finding, str) or not finding.strip() or not isinstance(refs, list)
-                    or len(refs) > 100 or any(not isinstance(ref, str) for ref in refs)):
+                    or len(refs) > 100 or any(not isinstance(ref, str) or ref not in offered for ref in refs)):
                 return {'rejections': [{'code': 'invalid_review', 'detail': 'Invalid interpretation or citations'}]}
             indices = claim.get('prior_claim_indices', [])
             if not valid_prior_claim_indices(indices, len(prior_claims) if challenge else 0) or (indices and not refs):

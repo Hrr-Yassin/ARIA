@@ -1,6 +1,7 @@
 """Research lifecycle, provenance, prioritization and semantic graph regressions."""
 import copy
 from contextlib import ExitStack
+import json
 from types import SimpleNamespace
 import uuid
 from unittest.mock import AsyncMock, patch
@@ -9,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from memory.research import (ApplicationModel, CreateHypothesis, Hypothesis,
     ModelNode, ModelEdge, ResearchStore, ResearchTransition, priority)
-from memory.team_tasks import TeamStore, CreateTask, TaskSpec, team_store, digest, materialize
+from memory.team_tasks import TeamStore, CreateTask, KnowledgeInput, TaskSpec, team_store, digest, materialize
 from tests.support import OfflineCase
 
 
@@ -97,6 +98,66 @@ class ResearchLifecycle(OfflineCase):
         item=await self.advance(item,'HYPOTHESIZED')
         self.events[0]['data']['hashes']['content_sha256']='changed'
         with self.assertRaises(HTTPException):await self.advance(item,'PLANNED')
+
+    async def test_committed_conflict_reopens_only_linked_hypothesis_and_queues_one_review(self):
+        from orchestrator.team_coordinator import TeamCoordinator
+
+        for entry in self.events:
+            entry['data'].update(owner_id='owner', session_id='engagement',
+                                 summary='Controlled saved observation ' + entry['entity_id'])
+        affected = await self.advance(await self.create(), 'HYPOTHESIZED')
+        unaffected = await self.create(supporting_evidence=['e3'])
+        prior = await team_store.knowledge('engagement', 'owner', KnowledgeInput(
+            request_id=uuid.uuid4(), kind='observation', text='Initial observation',
+            uncertainty='One capture', evidence_references=['e1']))
+        conflicting = KnowledgeInput(request_id=uuid.uuid4(), kind='observation',
+            text='A new capture disagrees', uncertainty='Different capture',
+            evidence_references=['e2'], contradicts=[prior['entity_id']])
+
+        await team_store.knowledge('engagement', 'owner', conflicting.model_copy(update={
+            'request_id': uuid.uuid4(), 'evidence_references': ['e1']}))
+        self.assertFalse(materialize(self.events)['tasks'])
+        result = await team_store.knowledge('engagement', 'owner', conflicting)
+        self.assertEqual([event['collection'] for event in self.events[-3:]],
+                         ['knowledge', 'research_hypotheses', 'tasks'])
+        self.assertEqual([event['sequence'] for event in self.events[-3:]],
+                         list(range(result['sequence'], result['sequence'] + 3)))
+        self.assertTrue((await team_store.knowledge('engagement', 'owner', conflicting))['duplicate'])
+        await team_store.knowledge('engagement', 'owner', conflicting.model_copy(update={'request_id': uuid.uuid4()}))
+        restored = await TeamStore().view('engagement', 'owner')
+        current = {row['id']: row for row in restored['research_hypotheses']}
+        reopened = current[affected['id']]
+        self.assertEqual((reopened['state'], reopened['revision']), ('INCONCLUSIVE', affected['revision'] + 1))
+        self.assertEqual(current[unaffected['id']], unaffected)
+        self.assertEqual(len(restored['tasks']), 1)
+        task = restored['tasks'][0]
+        self.assertEqual(task['id'], reopened['history'][-1]['review_task_id'])
+        self.assertEqual(task['evidence_inputs'], ['e1', 'e2'])
+        self.assertEqual((task['state'], task['internal_review']), ('queued', 'analyze'))
+        self.assertIsNone(reopened['finding_id'])
+        with self.assertRaises(HTTPException):
+            await self.advance(reopened, 'CONFIRMED')
+
+        async def review(owner, prompt, system):
+            payload = json.loads(prompt)
+            self.assertEqual({entry['id'] for entry in payload['saved_observations']}, {'e1', 'e2'})
+            return {'success': True, 'content': json.dumps({'correlations': [{
+                'finding': 'The observations disagree and the control is missing',
+                'evidence_references': ['e1', 'e2'], 'disposition': 'inconclusive',
+            }]})}
+
+        with (patch('llm.pool_manager.pool_manager.query', AsyncMock(side_effect=review)) as model,
+              patch('memory.worker_jobs.worker_jobs.execute', AsyncMock()) as worker):
+            completed = await TeamCoordinator().run_internal('engagement', 'owner', [task['id']])
+            self.assertEqual(list(completed['states'].values()), ['analyzed', 'analyzed'])
+            replayed = await TeamCoordinator().run_internal('engagement', 'owner', [task['id']])
+            self.assertEqual(replayed, completed)
+            self.assertEqual(model.await_count, 2)
+            worker.assert_not_awaited()
+        self.assertFalse(materialize(self.events)['verification_findings'])
+        self.ownership.side_effect = HTTPException(404, 'Owned engagement not found')
+        with self.assertRaises(HTTPException):
+            await team_store.knowledge('engagement', 'other', conflicting)
 
     async def test_semantic_model_binds_ownership_roles_transitions_and_scope(self):
         nodes=[ModelNode(id=key,kind=kind,label=key,evidence_references=['e1'])

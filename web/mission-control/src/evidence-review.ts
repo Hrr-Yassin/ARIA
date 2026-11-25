@@ -145,3 +145,58 @@ export function findingHistory(store: MissionStore, id: string, evidence: Json[]
   history.addEventListener('toggle', () => { if (history.open && !attempted) void load() })
   return history
 }
+
+export function conflictDispositionForm(store: MissionStore, candidate: Json, onSaved: (saved: Json) => void) {
+  const id = text(candidate.id)
+  const sid = store.sid
+  let revision = candidate.revision
+  if (!id || !sid || typeof revision !== 'number' || !Number.isSafeInteger(revision) ||
+      store.slot('team').state !== 'available') return null
+  const decision = select([['needs_more_evidence', 'Needs more evidence'], ['explained', 'Explained'],
+    ['dismissed', 'Dismissed']], 'needs_more_evidence', () => {})
+  const reason = el('textarea')
+  reason.required = true
+  reason.maxLength = 2000
+  const feedback = el('p', 'subtle')
+  feedback.setAttribute('role', 'status')
+  const save = el('button', 'button primary', 'Save conflict disposition')
+  save.type = 'submit'
+  const form = el('form', 'stack', labelControl('Conflict disposition', decision),
+    labelControl('Disposition reason', reason), save, feedback)
+  let attempt: { payload: string; id: string } | undefined
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    if (store.sid !== sid || save.disabled || !reason.value.trim()) return
+    const data = { expected_revision: revision, disposition: decision.value, reason: reason.value.trim() }
+    const payload = JSON.stringify(data)
+    if (payload !== attempt?.payload) attempt = { payload, id: crypto.randomUUID() }
+    save.disabled = true
+    reason.readOnly = true
+    decision.disabled = true
+    feedback.textContent = 'Saving disposition…'
+    void request('/api/team/' + encodeURIComponent(sid) + '/evidence-conflicts/' +
+      encodeURIComponent(id) + '/disposition', { method: 'POST', signal: store.signal,
+      data: { ...data, request_id: attempt!.id } }).then(async response => {
+      const saved = object(response?.data)
+      if (saved?.id !== id || saved.disposition !== data.disposition || saved.revision !== Number(revision) + 1) {
+        throw new ApiError(502, 'The API did not confirm the disposition.')
+      }
+      revision = saved.revision
+      if (store.sid !== sid) return
+      onSaved(saved)
+      feedback.textContent = 'Disposition saved.'
+      await store.refresh(true)
+    }).catch(error => {
+      if (store.sid === sid && form.isConnected) {
+        feedback.textContent = error instanceof ApiError && error.status === 409 ?
+          'This candidate changed. Reopen it to load the current revision. Your draft remains here.' :
+          error instanceof Error ? error.message : 'The disposition could not be confirmed.'
+      }
+    }).finally(() => {
+      save.disabled = false
+      reason.readOnly = false
+      decision.disabled = false
+    })
+  })
+  return form
+}

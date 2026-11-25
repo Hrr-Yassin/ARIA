@@ -470,7 +470,7 @@ class TeamTasks(OfflineCase):
                 self.assertEqual(payload['unverified_prior_claims'][0]['run_id'], state[first]['run_id'])
                 if task_id == dependent:
                     dependent_started.set()
-            self.assertIn('no commands', system)
+            self.assertIn('Exclude commands and target actions.', system)
             return {'success': True, 'content': json.dumps({'correlations': [
                 {'finding': 'The inventory leaves ownership uncertain',
                  'evidence_references': [payload['saved_observations'][0]['id']]}]})}
@@ -624,6 +624,39 @@ class TeamTasks(OfflineCase):
         task = materialize(self.events)['tasks'][task_id]
         self.assertEqual(task['result']['rejections'][0]['code'], 'invalid_review')
         self.assertEqual(len(materialize(self.events)['tasks']), 1)
+
+    async def test_saved_review_with_mixed_owned_and_unknown_citations_is_blocked(self):
+        self.saved_observation('receipt')
+        task_id = await self.internal_task('receipt', mode='analyze')
+        response = {'success': True, 'content': json.dumps({'correlations': [{
+            'finding': 'The missing control supposedly settles the claim', 'disposition': 'supported',
+            'evidence_references': ['receipt', 'unknown-control'],
+        }]})}
+        with (patch('orchestrator.team_coordinator.team_store', self.store),
+              patch('llm.pool_manager.pool_manager.query', AsyncMock(return_value=response)) as provider):
+            outcome = await TeamCoordinator().run_internal('engagement', 'owner', [task_id])
+        self.assertEqual(outcome['states'], {task_id: 'blocked'})
+        provider.assert_awaited_once()
+        task, = materialize(self.events)['tasks'].values()
+        self.assertFalse(task['result']['hypotheses'])
+        self.assertEqual(task['result']['rejections'][0]['code'], 'invalid_review')
+
+    async def test_saved_review_preserves_provider_rate_limit_reason(self):
+        self.saved_observation('receipt')
+        task_id = await self.internal_task('receipt', mode='analyze')
+        with (patch('orchestrator.team_coordinator.team_store', self.store),
+              patch('llm.pool_manager.pool_manager.query', AsyncMock(return_value={
+                  'success': False, 'content': '', 'error': 'rate_limited'})) as provider):
+            coordinator = TeamCoordinator()
+            first = await coordinator.run_internal('engagement', 'owner', [task_id])
+            replay = await coordinator.run_internal('engagement', 'owner', [task_id])
+        self.assertEqual(first, replay)
+        self.assertEqual(first['states'], {task_id: 'blocked'})
+        provider.assert_awaited_once()
+        task, = materialize(self.events)['tasks'].values()
+        self.assertEqual(task['result']['rejections'][0]['code'], 'rate_limited')
+        self.assertIn('HTTP 429', task['result']['rejections'][0]['detail'])
+        self.assertFalse(task['result']['hypotheses'])
 
     async def test_dependent_analysis_keeps_prior_claims_for_its_challenge(self):
         from config.settings import settings

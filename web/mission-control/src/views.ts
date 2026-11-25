@@ -4,7 +4,7 @@ import { badge, button, card, count, date, el, empty, fields, human, labelContro
   select, status, windowed } from './dom'
 import { budgetSummary, eventDetail, recordFields, sourceCard, taskState, taskTitle, type Detail, type Go, type Lazy } from './panels'
 import type { Edge, Node as GraphNode } from './graph'
-import { dispositionForm, filterFindings, findingHistory } from './evidence-review'
+import { conflictDispositionForm, dispositionForm, filterFindings, findingHistory } from './evidence-review'
 
 type ReplayWindow = { records: TimelineEvent[]; capturedAt: number; campaignId: string | null; gap: boolean }
 
@@ -1138,6 +1138,26 @@ export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, f
         rows(value.findings).map(row => recordButton(text(row.title, text(row.name, 'Finding')), human(row.severity),
           row.status, () => inspectFinding(row))) : [empty('No findings recorded by the finding store.')])),
     el('div', 'split-grid',
+      sourceCard(store, 'team', 'Evidence conflict candidates', value => {
+        const candidates = rows(value.evidence_conflicts)
+        return candidates.length ? [windowed(candidates, row => recordButton(
+          'HTTP ' + (Array.isArray(row.status_codes) ? row.status_codes.join(' / ') : 'status difference'),
+          text(row.reason), row.disposition, () => {
+            const recordLabels = ['evidence_references', 'method', 'reason', 'uncertainty', 'disposition',
+              'disposition_reason', 'review_task_id']
+            const metadata = el('div', '', recordFields(row, recordLabels))
+            const disposition = conflictDispositionForm(store, row, saved => {
+              metadata.replaceChildren(recordFields(saved, recordLabels))
+            })
+            detail('Evidence conflict candidate', [
+            metadata,
+            fields([['Observation times', strings(row.observed_at).join(' · ')],
+              ['Review status', human(rows(value.tasks).find(task => task.id === row.review_task_id)?.state, 'Unavailable')]]),
+            ...evidence.filter(item => strings(row.evidence_references).includes(text(item.id))).map(item =>
+              recordButton(text(item.summary, text(item.id)), 'Referenced evidence', undefined, () => inspectEvidence(item))),
+            ...(disposition ? [disposition] : [])
+          ]) }), 'Evidence conflict candidates')] : [empty('No saved conflict candidates.')]
+      }),
       sourceCard(store, 'team', 'Evidence catalog', () => evidence.length ?
         [windowed(evidence, row => recordButton(text(row.summary, 'Evidence ' + text(row.id)), human(row.source_kind),
           'recorded', () => inspectEvidence(row)), 'Evidence catalog')] : [empty('No saved evidence.')]),

@@ -101,6 +101,14 @@ class EvidenceInput(Strict):
     request_id: uuid.UUID
     source_kind: Literal['chat', 'worker']
     source_id: str = Field(min_length=1, max_length=100)
+    observed_at: datetime | None = None
+
+
+class ConflictDisposition(Strict):
+    request_id: uuid.UUID
+    expected_revision: int = Field(ge=1)
+    disposition: Literal['explained', 'needs_more_evidence', 'dismissed']
+    reason: Criterion
 
 
 class KnowledgeInput(Strict):
@@ -134,7 +142,8 @@ def public(value):
 def materialize(events: list[dict]) -> dict:
     state = {'tasks': {}, 'evidence': {}, 'knowledge': {}, 'coverage': {}, 'verification_findings': {}, 'report_drafts': {}, 'report_signoffs': {},
              'report_outcomes': {}, 'report_retests': {}, 'report_correspondence': {},
-             'research_hypotheses': {}, 'research_models': {}, 'investigation_reasoning': {}, 'orchestration_plans': {}, 'cursor': 0}
+             'research_hypotheses': {}, 'research_models': {}, 'investigation_reasoning': {}, 'orchestration_plans': {},
+             'evidence_conflicts': {}, 'cursor': 0}
     for event in events:
         state[event['collection']][event['entity_id']] = event['data']
         state['cursor'] = max(state['cursor'], event['sequence'])
@@ -311,7 +320,7 @@ class TeamStore:
                 'available': True}
 
     async def mutate(self, sid: str, owner: str, request_id: str, operation: dict, build, *,
-                     enqueue_review_challenge: bool = False) -> dict:
+                     enqueue_review_challenge: bool = False, after=None) -> dict:
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
             events = await self._events(db, sid)
@@ -331,6 +340,10 @@ class TeamStore:
                                decision_type='team_event', metadata_=event))
             if enqueue_review_challenge:
                 self._append_review_challenge(db, sid, owner, state, event)
+            if collection == 'knowledge' and data.get('contradicts') and data.get('evidence_references'):
+                self._append_evidence_reevaluation(db, sid, owner, state, event)
+            if after is not None:
+                await after(db, state, event)
             await db.commit()  # These immutable events also form the durable UI outbox.
             return {**event, 'duplicate': False}
 
@@ -350,6 +363,43 @@ class TeamStore:
                  'entity_id': task_id, 'data': public(_queued_task(sid, owner, task_id, task_data)),
                  'fingerprint': digest({'create': task_data})}
         db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner, decision_type='team_event', metadata_=event))
+
+    def _append_evidence_reevaluation(self, db, sid: str, owner: str, state: dict, event: dict) -> None:
+        """Record explicit evidence conflicts and queue only saved-evidence review."""
+        from memory.research import contradicted_hypotheses, evidence_snapshot
+
+        sequence = event['sequence']
+
+        def append(collection: str, entity_id: str, request_id: str, data: dict) -> None:
+            nonlocal sequence
+            sequence += 1
+            event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-team:{sid}:{request_id}'))
+            revision = {**event, 'id': event_id, 'sequence': sequence, 'collection': collection,
+                        'entity_id': entity_id, 'data': public(data), 'fingerprint': digest(data)}
+            db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner,
+                               decision_type='team_event', metadata_=revision))
+
+        remaining = MAX_ENGAGEMENT_TASKS - len(state['tasks'])
+        for hypothesis, conflict_key, refs in contradicted_hypotheses(state, event['data']):
+            task_request = f'aria-evidence-review:{conflict_key}'
+            task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'{task_request}:{sid}')) if remaining > 0 else None
+            history = {'state': 'INCONCLUSIVE', 'at': event['timestamp'], 'actor': owner,
+                       'reason': 'A saved observation explicitly challenges evidence in this hypothesis',
+                       'evidence_references': refs, 'evidence_snapshot': evidence_snapshot(state, refs),
+                       'knowledge_id': event['entity_id'],
+                       'review_task_id': task_id, 'conflict_key': conflict_key}
+            append('research_hypotheses', hypothesis['id'], f'aria-evidence-conflict:{conflict_key}', {
+                **hypothesis, 'state': 'INCONCLUSIVE', 'revision': hypothesis['revision'] + 1,
+                'finding_id': None, 'independent_verification': None,
+                'history': [*hypothesis['history'], history],
+            })
+            if task_id:
+                spec = TaskSpec(owner_role='correlation', internal_review='analyze', require_all_evidence=True,
+                    evidence_inputs=refs, objective='Compare the cited saved observations and explain the disagreement.',
+                    expected_output='Evidence-linked explanations, disagreement and missing controls',
+                    completion_criteria=['Cite both sides and identify what remains uncertain'])
+                append('tasks', task_id, task_request, _queued_task(sid, owner, task_id, _task_fields(spec)))
+                remaining -= 1
 
     def _references(self, state: dict, references: list[str], collection='evidence') -> None:
         if any(ref not in state[collection] for ref in references):
@@ -594,7 +644,10 @@ class TeamStore:
         return await self.mutate(sid, owner, run_id + ':blocked', {'block': task_id, 'reason': reason, 'failed': failed}, build)
 
     async def catalog(self, sid: str, owner: str, body: EvidenceInput) -> dict:
+        context = None
+
         async def build(db, session, state):
+            nonlocal context
             if body.source_kind == 'chat':
                 row = (await db.execute(select(ChatLog).where(ChatLog.session_id == sid,
                     ChatLog.id == body.source_id, ChatLog.role == 'tool_output'))).scalar_one_or_none()
@@ -663,8 +716,86 @@ class TeamStore:
                 if existing['hashes'] != hashes:
                     raise HTTPException(409, 'Source changed after cataloging')
                 entry = existing
+            elif body.source_kind == 'chat' and row.msg_type == 'burp_evidence' and body.observed_at is not None:
+                from memory.evidence_conflicts import burp_context
+                if body.observed_at.utcoffset() is None or body.observed_at > datetime.now(timezone.utc):
+                    raise HTTPException(422, 'Observation time must include a timezone and be in the past')
+                context = burp_context(data, body.observed_at, session.scope or {}, eid)
             return 'evidence', eid, entry
-        return await self.mutate(sid, owner, str(body.request_id), body.model_dump(mode='json'), build)
+        async def after(db, state, event):
+            if context is not None:
+                await self._record_candidate_conflict(db, sid, owner, state, event, context)
+
+        operation = body.model_dump(mode='json', exclude_none=True)
+        return await self.mutate(sid, owner, str(body.request_id), operation, build, after=after)
+
+    async def _record_candidate_conflict(self, db, sid, owner, state, event, context):
+        from memory.evidence_conflicts import LOOKBACK, compare, retained_capture
+
+        bucket_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-conflict-index:{sid}:' + digest({
+            key: context[key] for key in ('scope', 'endpoint_key', 'method')})))
+        bucket = await db.get(DecisionLog, bucket_id)
+        history = bucket.metadata_['observations'] if bucket is not None else []
+        same_capture = any(prior['capture_digest'] == context['capture_digest'] for prior in history)
+        if same_capture:
+            return
+        if bucket is None:
+            bucket = DecisionLog(id=bucket_id, session_id=sid, user_id=owner, decision_type='evidence_conflict_index')
+            db.add(bucket)
+        bucket.metadata_ = {'observations': [*history, context][-LOOKBACK:]}
+        for prior in reversed(history):
+            previous = state['evidence'].get(prior['evidence_id'])
+            if not previous or previous['hashes'].get('capture_sha256') != prior['capture_digest']:
+                continue
+            comparison = compare(prior, context)
+            if comparison['outcome'] != 'candidate':
+                continue
+            source = await db.get(ChatLog, previous['source_id'])
+            if not source or source.session_id != sid or source.msg_type != 'burp_evidence':
+                continue
+            if not retained_capture(source.data, prior['capture_digest'], prior.get('source_revision')):
+                continue
+            refs = comparison['evidence_references']
+            candidate_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-conflict:{sid}:' + digest({
+                'captures': sorted([prior['capture_digest'], context['capture_digest']]), 'scope': context['scope']})))
+            if candidate_id in state['evidence_conflicts']:
+                continue
+            task_id = None
+            if len(state['tasks']) < MAX_ENGAGEMENT_TASKS:
+                task_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-conflict-review:{candidate_id}'))
+            record = {'id': candidate_id, 'revision': 1, 'evidence_references': refs,
+                      'evidence_snapshot': {refs[0]: digest(previous), refs[1]: digest(event['data'])},
+                      'method': context['method'], 'status_codes': [prior['status'], context['status']],
+                      'observed_at': [prior['observed_at'], context['observed_at']],
+                      'reason': comparison['reason'],
+                      'uncertainty': 'Capture times are owner-supplied. Server state and identity role may be unknown.',
+                      'disposition': 'pending', 'review_task_id': task_id}
+            additions = [('evidence_conflicts', candidate_id, record)]
+            if task_id:
+                task = TaskSpec(owner_role='correlation', internal_review='analyze', require_all_evidence=True,
+                    evidence_inputs=refs, objective='Compare the two saved HTTP observations and explain the status difference.',
+                    expected_output='Cited explanations and missing controls',
+                    completion_criteria=['Cite both captures and identify uncertainty'])
+                additions.append(('tasks', task_id, _queued_task(sid, owner, task_id, _task_fields(task))))
+            for offset, (collection, entity_id, data) in enumerate(additions, 1):
+                revision = {**event, 'id': entity_id, 'sequence': event['sequence'] + offset,
+                            'collection': collection, 'entity_id': entity_id, 'data': public(data),
+                            'fingerprint': digest(data)}
+                db.add(DecisionLog(id=entity_id, session_id=sid, user_id=owner,
+                                   decision_type='team_event', metadata_=revision))
+            break
+
+    async def dispose_conflict(self, sid: str, owner: str, candidate_id: str, body: ConflictDisposition) -> dict:
+        async def build(db, session, state):
+            item = state['evidence_conflicts'].get(candidate_id)
+            if not item:
+                raise HTTPException(404, 'Evidence conflict candidate not found')
+            if item['revision'] != body.expected_revision:
+                raise HTTPException(409, 'Evidence conflict candidate revision changed')
+            return 'evidence_conflicts', candidate_id, {**item, 'revision': item['revision'] + 1,
+                'disposition': body.disposition, 'disposition_reason': body.reason}
+        return await self.mutate(sid, owner, str(body.request_id),
+                                 {'candidate': candidate_id, **body.model_dump(mode='json')}, build)
 
     async def knowledge(self, sid: str, owner: str, body: KnowledgeInput) -> dict:
         async def build(db, session, state):

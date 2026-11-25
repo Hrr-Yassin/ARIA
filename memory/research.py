@@ -119,6 +119,36 @@ def hypothesis_current(item: dict, model: dict, evidence: dict, scope: dict) -> 
                 for ref, value in snapshot.items()))
 
 
+def contradicted_hypotheses(state: dict, observation: dict):
+    """Use explicit knowledge links and distinct catalog lineage, never text similarity."""
+    from memory.finding_verification import evidence_lineage
+
+    if observation['kind'] != 'observation':
+        return
+    evidence = state['evidence']
+    incoming = {ref for ref in observation['evidence_references'] if evidence[ref].get('hashes')}
+    challenged = {ref for key in observation['contradicts']
+                  for ref in state['knowledge'][key]['evidence_references'] if evidence.get(ref, {}).get('hashes')}
+    if not incoming or not challenged:
+        return
+    challenged_lineage = evidence_lineage(state, sorted(challenged))
+    distinct = {ref for ref in incoming if not evidence_lineage(state, [ref]) & challenged_lineage}
+    if not distinct:
+        return
+    for item in state['research_hypotheses'].values():
+        if item['state'] == 'REJECTED' or len(item['history']) >= 100:
+            continue
+        affected = challenged & set(item['evidence_snapshot'])
+        refs = sorted(affected | distinct)
+        if not affected or len(refs) > 100:
+            continue
+        key = digest({'hypothesis': item['id'], 'challenged': sorted(affected),
+                      'incoming': sorted(evidence_lineage(state, sorted(distinct)))})
+        if any(entry.get('conflict_key') == key for entry in item['history']):
+            continue
+        yield item, key, refs
+
+
 def validate_model(body: ApplicationModel, state: dict, scope: dict) -> None:
     from orchestrator.execution_policy import PolicyError, allowed_target
     from urllib.parse import urlsplit
@@ -246,7 +276,8 @@ class ResearchStore:
         for item in ledger['research_hypotheses']:
             valid = hypothesis_current(item, model, evidence, ledger['scope'])
             hypotheses.append({**item, 'context_current':valid,
-                'requires_revalidation':not valid, 'confirmed':False})
+                'requires_revalidation':not valid or (item['state'] == 'INCONCLUSIVE' and
+                    bool(item['history'][-1].get('conflict_key'))), 'confirmed':False})
         # Never display a stale confirmation as an independently verified fact.
         if any(item['state'] == 'CONFIRMED' for item in hypotheses):
             from memory.finding_verification import verification_store
