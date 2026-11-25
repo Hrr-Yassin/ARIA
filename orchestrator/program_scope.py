@@ -4,7 +4,7 @@ import re
 import shlex
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Literal
 
 
@@ -63,6 +63,43 @@ class ExecutionRules(BaseModel):
     prerequisites_source_rule: int = Field(ge=0)
     classes_source_rule: int = Field(ge=0)
     exclusions_source_rule: int = Field(ge=0)
+
+    @model_validator(mode='after')
+    def exclusions_leave_no_variant_reachable(self):
+        # An exclusion that covers only some scheme/port combinations of an asset it overlaps would leave
+        # another route to the same excluded host and path open. Make the author decide explicitly.
+        for exclusion in [*self.exclusions, *self.third_party_exclusions]:
+            for asset in self.assets:
+                if (hosts_overlap(exclusion.host, asset.host) and paths_overlap(exclusion.path, asset.path)
+                        and partial_overlap(exclusion, asset)):
+                    raise ValueError('An exclusion must cover every scheme and port of the in-scope asset it '
+                                     'overlaps, or the asset must be narrowed')
+        return self
+
+
+def hosts_overlap(a: str, b: str) -> bool:
+    bare = lambda host: host[2:] if host.startswith('*.') else host
+    if a == b:
+        return True
+    if a.startswith('*.') and b.startswith('*.'):
+        return bare(a) == bare(b) or bare(a).endswith('.' + bare(b)) or bare(b).endswith('.' + bare(a))
+    if a.startswith('*.'):
+        return host_matches(b, a)
+    if b.startswith('*.'):
+        return host_matches(a, b)
+    return False
+
+
+def paths_overlap(a: str, b: str) -> bool:
+    a, b = a.rstrip('/'), b.rstrip('/')
+    return not a or not b or a == b or a.startswith(b + '/') or b.startswith(a + '/')
+
+
+def partial_overlap(exclusion: AssetRule, asset: AssetRule) -> bool:
+    """True when the exclusion touches the asset on some port and scheme but not on all of them."""
+    shares = set(exclusion.ports) & set(asset.ports) and set(exclusion.schemes) & set(asset.schemes)
+    covers = set(asset.ports) <= set(exclusion.ports) and set(asset.schemes) <= set(exclusion.schemes)
+    return bool(shares) and not covers
 
 
 def canonical_path(path: str) -> str:
