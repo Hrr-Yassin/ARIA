@@ -15,7 +15,10 @@ from sqlalchemy import and_, func, or_, select
 from agents.autonomous_engine import autonomous_engine
 from api.auth import TokenData, get_current_user
 from api.session_access import get_accessible_session
-from llm.engagement_budget import MAX_ATTEMPTS, USAGE_FIELDS, model_accounting
+from llm.engagement_budget import (
+    MAX_ATTEMPTS, PROVIDER_SETTLEMENT_BASIS, RESERVED_SETTLEMENT_BASIS, USAGE_FIELDS, model_accounting,
+)
+from llm.openrouter_client import valid_generation_id
 from llm.request_metrics import safe_timings
 from memory.campaign_observability import MAX_EVENTS, operations_view
 from memory.campaign_store import LIVE_STATES, TERMINAL_STATES, campaign_store
@@ -323,6 +326,15 @@ class ProviderCharge(Strict):
     cost: str
 
 
+class ModelReconciliation(Strict):
+    method: Literal['reserved', 'provider_receipt']
+    estimated_tokens: Count | None = None
+    estimated_cost_microusd: Count | None = None
+    confirmed_tokens: Count | None = None
+    confirmed_cost_microusd: Count | None = None
+    provider_receipt: ProviderCharge | None = None
+
+
 class ModelAttempt(AccountingAmounts):
     id: RecordID
     session_id: RecordID
@@ -342,6 +354,7 @@ class ModelAttempt(AccountingAmounts):
     attempt_index: Count | None = None
     timings: dict[str, int | float | None]
     provider_usage: ProviderCharge | None = None
+    reconciliation: ModelReconciliation | None = None
 
 
 class AccountingView(Strict):
@@ -377,15 +390,51 @@ def model_identifier(value: object) -> str | None:
     return value if isinstance(value, str) and re.fullmatch(MODEL_ID_PATTERN, value) else None
 
 
+def public_provider_charge(receipt: object) -> ProviderCharge | None:
+    cost = receipt.get('cost') if isinstance(receipt, dict) else None
+    if isinstance(cost, str) and len(cost) <= 64 and re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]{1,2})?', cost):
+        return ProviderCharge(cost=cost)
+    return None
+
+
+def public_model_reconciliation(record: dict, attempt_id: str) -> ModelReconciliation | None:
+    settlement = record.get('reconciliation')
+    if (not isinstance(settlement, dict) or settlement.get('attempt_id') != attempt_id
+            or record.get('state') not in ('succeeded', 'failed')):
+        return None
+    if settlement.get('basis') == RESERVED_SETTLEMENT_BASIS:
+        estimates = {}
+        for dimension in ('tokens', 'cost_microusd'):
+            field = 'estimated_' + dimension
+            # Older owner settlements stored their estimate as the settled amount.
+            source = field if field in settlement else 'settled_' + dimension
+            value = public_counts(settlement, (source,))[source]
+            reserved = 'reserved_' + dimension
+            if (record.get('reported_' + dimension) is None and value is not None
+                    and value == public_counts(record, (reserved,))[reserved]):
+                estimates[field] = value
+        return ModelReconciliation(method='reserved', **estimates) if estimates else None
+    if settlement.get('basis') == PROVIDER_SETTLEMENT_BASIS and record.get('provider') == 'openrouter':
+        original, receipt = record.get('provider_usage'), settlement.get('provider_receipt')
+        if (isinstance(original, dict) and isinstance(receipt, dict) and valid_generation_id(original.get('id'))
+                and original['id'] == receipt.get('id')
+                and original.get('model') == receipt.get('model') == record.get('model')):
+            confirmed = public_counts(settlement, ('confirmed_tokens', 'confirmed_cost_microusd'))
+            charge = public_provider_charge(receipt)
+            receipt_counts = public_counts(receipt, ('total_tokens', 'cost_microusd'))
+            if (charge is not None and all(value is not None for value in confirmed.values())
+                    and confirmed['confirmed_tokens'] == receipt_counts['total_tokens']
+                    and confirmed['confirmed_cost_microusd'] == receipt_counts['cost_microusd']):
+                return ModelReconciliation(method='provider_receipt', provider_receipt=charge, **confirmed)
+    return None
+
+
 def public_model_attempt(sid: str, record: object) -> ModelAttempt | None:
     if not isinstance(record, dict) or record.get('session_id') != sid or not (key := identifier(record.get('id'))):
         return None
     provider, model, state, error = (record.get(field) for field in ('provider', 'model', 'state', 'error_code'))
     receipt = record.get('provider_usage')
-    cost = receipt.get('cost') if isinstance(receipt, dict) else None
     reported_model = model_identifier(receipt.get('model')) if provider == 'openrouter' and isinstance(receipt, dict) else None
-    charge = (ProviderCharge(cost=cost) if provider == 'openrouter' and isinstance(cost, str) and len(cost) <= 64
-              and re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]{1,2})?', cost) else None)
     public_error = (error if isinstance(error, str)
                     and (error in ATTEMPT_ERRORS or re.fullmatch(r'http_[45][0-9]{2}', error)) else None)
     return ModelAttempt(id=key, session_id=sid,
@@ -393,7 +442,9 @@ def public_model_attempt(sid: str, record: object) -> ModelAttempt | None:
         model=model_identifier(model), provider_reported_model=reported_model,
         state=state if state in ('reserved', 'succeeded', 'failed') else 'unknown', error_code=public_error,
         timestamp=recorded_timestamp(record.get('timestamp')), finished_at=recorded_timestamp(record.get('finished_at')),
-        timings=safe_timings(record.get('timings')), provider_usage=charge,
+        timings=safe_timings(record.get('timings')),
+        provider_usage=public_provider_charge(receipt) if provider == 'openrouter' else None,
+        reconciliation=public_model_reconciliation(record, key),
         **{name: identifier(record.get(name)) for name in ('campaign_id', 'task_id', 'run_id', 'logical_request_id')},
         **public_counts(record, (*AccountingAmounts.model_fields, 'input_tokens', 'output_tokens', 'attempt_index')))
 

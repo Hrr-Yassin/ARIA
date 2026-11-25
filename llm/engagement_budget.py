@@ -6,6 +6,7 @@ provider quotes; other hosted providers retain owner-entered conservative rates.
 """
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import re
 import uuid
@@ -18,10 +19,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from memory.database_models import (
-    AutonomousCampaign, DecisionLog, PentestSession, async_session,
+    AutonomousCampaign, DecisionLog, PentestSession, UserAPIKey, async_session,
 )
 from memory.program_policy import owned_engagement
-from memory.team_tasks import Strict
+from memory.team_tasks import Strict, public
 
 engagement_context = ContextVar('aria_model_engagement', default=None)
 task_context = ContextVar('aria_model_task', default=None)
@@ -44,6 +45,8 @@ USAGE_FIELDS = ('calls', 'reserved_tokens', 'reserved_cost_microusd',
                 'reported_tokens', 'reported_cost_microusd',
                 'unknown_usage_calls', 'unknown_cost_calls')
 MAX_ATTEMPTS = 100
+RESERVED_SETTLEMENT_BASIS = 'settled at full reservation (conservative)'
+PROVIDER_SETTLEMENT_BASIS = 'verified OpenRouter generation receipt'
 
 
 class Tariff(Strict):
@@ -166,6 +169,78 @@ async def _stored_application_data_policy(db: AsyncSession, sid: str) -> tuple[d
     return None, {'state': 'unavailable'}
 
 
+def _recovery_usage(session: PentestSession) -> tuple[dict, dict, dict]:
+    metadata = dict(session.metadata_ or {})
+    raw = metadata.get('model_usage')
+    used, invalid = _read_usage(raw)
+    if invalid or not used['stopped'] or used['stop_reason'] != 'unknown_usage':
+        raise HTTPException(409, 'Only accounting stopped for unknown usage can be reconciled')
+    return metadata, dict(raw), used
+
+
+def _needs_settlement(attempt: dict) -> bool:
+    state = attempt.get('state')
+    if state not in ('failed', 'succeeded') or attempt.get('reconciliation'):
+        return False
+    unknown_tokens = attempt.get('reported_tokens') is None
+    return (unknown_tokens and state == 'succeeded') or (
+        attempt.get('provider') == 'openrouter' and (unknown_tokens or attempt.get('reported_cost_microusd') is None))
+
+
+async def _recovery_attempts(db: AsyncSession, sid: str, owner: str, used: dict) -> dict[str, DecisionLog]:
+    rows = (await db.execute(select(DecisionLog).where(
+        DecisionLog.session_id == sid, DecisionLog.user_id == owner,
+        DecisionLog.decision_type == 'model_attempt'))).scalars().all()
+    attempts = {row.id: row for row in rows}
+    if (len(attempts) != used['calls'] or any(not isinstance(row.metadata_, dict)
+            or row.metadata_.get('id') != row.id
+            or row.metadata_.get('state') not in ('reserved', 'failed', 'succeeded') for row in rows)):
+        raise HTTPException(409, 'Attempt history does not match the accounting ledger')
+    terminal = [row.metadata_ for row in rows if row.metadata_['state'] != 'reserved']
+    for field, counter in (('reported_tokens', 'unknown_usage_calls'), ('reported_cost_microusd', 'unknown_cost_calls')):
+        values = [attempt.get(field) for attempt in terminal]
+        if (sum(value is None for value in values) != used[counter]
+                or any(value is not None and (type(value) is not int or value < 0) for value in values)):
+            raise HTTPException(409, 'Attempt usage does not match the accounting ledger')
+    return attempts
+
+
+def _pending_attempts(attempts: dict[str, DecisionLog]) -> list[str]:
+    return [key for key, row in attempts.items()
+            if row.metadata_['state'] == 'reserved' or _needs_settlement(row.metadata_)]
+
+
+def _receipt_binding(attempt: dict) -> tuple[str, str, str]:
+    from llm.openrouter_client import valid_generation_id
+
+    ref = attempt.get('provider_usage')
+    generation_id = ref.get('id') if isinstance(ref, dict) else None
+    if attempt.get('provider') != 'openrouter' or not valid_generation_id(generation_id):
+        raise HTTPException(409, {'code': 'model_provider_generation_missing',
+                                  'message': 'The original attempt has no valid OpenRouter generation ID'})
+    model = attempt.get('model')
+    if not isinstance(model, str) or not model or ref.get('model') != model:
+        raise HTTPException(409, 'The generation and attempt models do not match')
+    key_id = attempt.get('provider_key_id')
+    if not isinstance(key_id, str) or not 1 <= len(key_id) <= 36:
+        raise HTTPException(409, {'code': 'model_provider_key_unavailable',
+                                  'message': 'The original OpenRouter key record is unavailable'})
+    return generation_id, model, key_id
+
+
+def _receipt_matches(attempt: dict, receipt: dict) -> bool:
+    for existing, verified in (('reported_tokens', 'total_tokens'), ('reported_cost_microusd', 'cost_microusd'),
+                               ('input_tokens', 'prompt_tokens'), ('output_tokens', 'completion_tokens')):
+        value = attempt.get(existing)
+        if value is not None and value != receipt.get(verified):
+            return False
+    cost = (attempt.get('provider_usage') or {}).get('cost')
+    try:
+        return cost is None or Decimal(cost) == Decimal(receipt['cost'])
+    except (InvalidOperation, KeyError, TypeError, ValueError):
+        return False
+
+
 class ModelAccounting:
     async def configure(self, sid: str, owner: str, limits: ModelLimits) -> dict:
         async with async_session() as db:
@@ -183,7 +258,8 @@ class ModelAccounting:
             await db.commit()
             return limits.model_dump()
 
-    async def reserve(self, owner: str, provider: str, model: str, prompt: str, system: str, *, check_only: bool = False) -> dict:
+    async def reserve(self, owner: str, provider: str, model: str, prompt: str, system: str, *,
+                      check_only: bool = False, provider_key_id: str | None = None) -> dict:
         context = engagement_context.get()
         if not context or context['owner'] != owner:
             raise HTTPException(403, 'An owner-bound model engagement is required')
@@ -291,6 +367,8 @@ class ModelAccounting:
                 attempt['attempt_index'] = logical['reserved_attempts'] + 1
             if quote:
                 attempt['tariff'] = quote
+                if provider_key_id is not None:
+                    attempt['provider_key_id'] = provider_key_id
             db.add(DecisionLog(id=attempt['id'], session_id=sid, user_id=owner,
                                decision_type='model_attempt', metadata_=attempt))
             await db.commit()  # Required before physical provider I/O.
@@ -307,6 +385,9 @@ class ModelAccounting:
             stored_attempt = row.metadata_ if row is not None else None
             if row is None or not isinstance(stored_attempt, dict) or stored_attempt.get('state') != 'reserved':
                 return
+            if (row.session_id != attempt['session_id'] or row.user_id != attempt['owner']
+                    or row.decision_type != 'model_attempt' or stored_attempt.get('id') != row.id):
+                raise HTTPException(409, 'Settlement does not match the owner-bound attempt')
             tokens = result.get('tokens_used')
             tokens = tokens if type(tokens) is int and tokens >= 0 else None
             cost = result.get('cost_microusd')
@@ -319,19 +400,20 @@ class ModelAccounting:
             used['unknown_usage_calls'] = int(used.get('unknown_usage_calls', 0) or 0) + int(tokens is None)
             used['unknown_cost_calls'] = int(used.get('unknown_cost_calls', 0) or 0) + int(cost is None)
             # A provider exceeding a declared ceiling stops all later calls.
-            if ((tokens is not None and tokens > attempt['reserved_tokens'])
-                    or (cost is not None and cost > attempt['reserved_cost_microusd'])):
+            if ((tokens is not None and tokens > stored_attempt['reserved_tokens'])
+                    or (cost is not None and cost > stored_attempt['reserved_cost_microusd'])):
                 used['stopped'] = True
                 used['stop_reason'] = 'provider_overrun'
             # Unknown OpenRouter usage or cost stops all later calls, including
             # failures that may have reached the provider before timing out.
-            elif (success and tokens is None) or (attempt.get('provider') == 'openrouter' and (tokens is None or cost is None)):
+            elif ((success and tokens is None) or (stored_attempt.get('provider') == 'openrouter'
+                    and (tokens is None or cost is None))) and not used.get('stopped'):
                 used['stopped'] = True
                 used['stop_reason'] = 'unknown_usage'
             metadata['model_usage'] = used
             session.metadata_ = metadata
 
-            campaign_id = attempt.get('campaign_id')
+            campaign_id = stored_attempt.get('campaign_id')
             if campaign_id:
                 from memory.campaign_store import (
                     CampaignValidationError, apply_settlement,
@@ -348,8 +430,8 @@ class ModelAccounting:
                     try:
                         campaign_row.usage = apply_settlement(
                             campaign_row.usage,
-                            reserved_tokens=attempt['reserved_tokens'],
-                            reserved_cost_microusd=attempt['reserved_cost_microusd'],
+                            reserved_tokens=stored_attempt['reserved_tokens'],
+                            reserved_cost_microusd=stored_attempt['reserved_cost_microusd'],
                             reported_tokens=tokens,
                             reported_cost_microusd=cost,
                             success=success)
@@ -437,79 +519,120 @@ class ModelAccounting:
                     'tariff_quotes': metadata.get('model_tariffs', {}),
                     'approved_at': metadata.get('model_budget_approved_at'),
                     'usage': metadata.get('model_usage', {}),
-                    'attempts': [row.metadata_ for row in reversed(rows)],
+                    'attempts': [{key: value for key, value in row.metadata_.items() if key != 'provider_key_id'}
+                                 if isinstance(row.metadata_, dict) else row.metadata_ for row in reversed(rows)],
                     'attempts_limit': MAX_ATTEMPTS,
-                    'cost_basis': 'Verified OpenRouter quotes or owner-entered tariffs; actual usage may be unknown. Reservations never refunded.'}
+                    'cost_basis': 'Recorded totals can include owner-approved reservation estimates. '
+                                  'Attempt receipts and estimates are recorded separately. Reservations never refunded.'}
 
 
-    async def reconcile_unknown(self, sid: str, owner: str, attempt_id: str, reason: str,
-                                evidence: dict | None = None) -> dict:
-        """Owner settlement of a failed attempt whose usage is unknown.
+    async def _provider_receipt(self, sid: str, owner: str, attempt_id: str) -> tuple[tuple[str, str, str], dict]:
+        from llm.openrouter_client import fetch_generation_usage
+        from llm.pool_manager import pool_manager
 
-        The attempt is settled at its full reserved tokens and cost, so spending is
-        never understated against the approved ceiling. Accounting resumes only when
-        every unknown attempt has been settled. The decision is audited.
-        """
-        from sqlalchemy.orm.attributes import flag_modified
-        if not isinstance(reason, str) or not reason.strip():
-            raise HTTPException(422, 'A reconciliation reason is required')
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
-            metadata = dict(session.metadata_ or {})
-            raw = dict(metadata.get('model_usage') or {})
-            used, invalid = _read_usage(raw)
-            if invalid or not used['stopped'] or used['stop_reason'] != 'unknown_usage':
-                raise HTTPException(409, 'Only accounting stopped for unknown usage can be reconciled')
-            rows = (await db.execute(select(DecisionLog).where(
-                DecisionLog.session_id == sid, DecisionLog.decision_type == 'model_attempt'))).scalars().all()
-            row = next((r for r in rows if (r.metadata_ or {}).get('id') == attempt_id), None)
-            attempt = dict(row.metadata_ or {}) if row else {}
-            if (not row or attempt.get('state') != 'failed' or attempt.get('reported_cost_microusd') is not None
-                    or attempt.get('reconciliation')):
-                raise HTTPException(409, 'Attempt is not an unsettled failed attempt with unknown usage')
-            tokens, cost = int(attempt['reserved_tokens']), int(attempt['reserved_cost_microusd'])
-            raw['reported_tokens'] = used['reported_tokens'] + tokens
-            raw['reported_cost_microusd'] = used['reported_cost_microusd'] + cost
-            # Settlements are counted from the attempt records themselves: the usage ledger
-            # is canonicalised on every reservation, so an auxiliary counter would not survive.
-            settled = 1 + sum(1 for r in rows if r is not row and (r.metadata_ or {}).get('reconciliation'))
-            if settled >= used['unknown_usage_calls']:
-                raw['stopped'], raw['stop_reason'] = False, ''
+            _recovery_usage(session)
+            row = await db.get(DecisionLog, attempt_id)
+            if (not row or row.session_id != sid or row.user_id != owner
+                    or row.decision_type != 'model_attempt' or not isinstance(row.metadata_, dict)
+                    or row.metadata_.get('id') != row.id or not _needs_settlement(row.metadata_)):
+                raise HTTPException(409, 'Attempt has no outstanding unknown usage in this engagement')
+            binding = _receipt_binding(row.metadata_)
+            generation_id, model, key_id = binding
+            key = await db.get(UserAPIKey, key_id)
+            if not key or key.user_id != owner or key.provider != 'openrouter' or not key.is_active:
+                raise HTTPException(409, {'code': 'model_provider_key_unavailable',
+                                          'message': 'The original OpenRouter key is unavailable'})
+            try:
+                credential = pool_manager.decrypt_key(key.encrypted_key)
+            except ValueError:
+                raise HTTPException(409, {'code': 'model_provider_key_unavailable',
+                                          'message': 'The original OpenRouter key is unavailable'}) from None
+        # Provider metadata reads run outside the transaction. The write path
+        # rechecks this binding and the unsettled state under the engagement lock.
+        return binding, await fetch_generation_usage(credential, generation_id, model)
+
+    async def reconcile_unknown(self, sid: str, owner: str, attempt_id: str, reason: str,
+                                evidence: dict | None = None, *,
+                                method: Literal['reserved', 'provider_receipt'] = 'reserved') -> dict:
+        """Require an owner decision and fill only the missing accounting dimensions.
+
+        The original counters and response evidence on the attempt are immutable.
+        The existing aggregate includes both actual usage and conservative estimates.
+        """
+        if not isinstance(reason, str) or not reason.strip():
+            raise HTTPException(422, 'A reconciliation reason is required')
+        if method not in ('reserved', 'provider_receipt'):
+            raise HTTPException(422, 'Unknown reconciliation method')
+        binding, receipt = (await self._provider_receipt(sid, owner, attempt_id)
+                            if method == 'provider_receipt' else (None, None))
+        async with async_session() as db:
+            session = await owned_engagement(db, sid, owner)
+            metadata, raw, used = _recovery_usage(session)
+            attempts = await _recovery_attempts(db, sid, owner, used)
+            row = attempts.get(attempt_id)
+            if not row or not _needs_settlement(row.metadata_):
+                raise HTTPException(409, 'Attempt has no outstanding unknown usage in this engagement')
+            attempt = row.metadata_
+            if binding and binding != _receipt_binding(attempt):
+                raise HTTPException(409, 'The original generation binding changed during verification')
+
+            reserve_tokens, reserve_cost = attempt['reserved_tokens'], attempt['reserved_cost_microusd']
+            input_tokens, input_cost = attempt.get('reported_tokens'), attempt.get('reported_cost_microusd')
+            if receipt is not None and not _receipt_matches(attempt, receipt):
+                raise HTTPException(409, {'code': 'model_provider_receipt_mismatch',
+                                          'message': 'OpenRouter usage conflicts with an already reported value'})
+            confirmed_tokens = receipt['total_tokens'] if receipt is not None else input_tokens
+            confirmed_cost = receipt['cost_microusd'] if receipt is not None else input_cost
+            estimated_tokens = reserve_tokens if confirmed_tokens is None else None
+            estimated_cost = reserve_cost if confirmed_cost is None else None
+            tokens = estimated_tokens if confirmed_tokens is None else confirmed_tokens
+            cost = estimated_cost if confirmed_cost is None else confirmed_cost
+            if input_tokens is None:
+                raw['reported_tokens'] = used['reported_tokens'] + tokens
+            if input_cost is None:
+                raw['reported_cost_microusd'] = used['reported_cost_microusd'] + cost
+
+            # Preserve receipts separately from estimator values and keep all
+            # reservations in force even when a provider confirms zero usage.
             record = {'attempt_id': attempt_id, 'settled_tokens': tokens, 'settled_cost_microusd': cost,
-                      'basis': 'settled at full reservation (conservative)', 'reason': reason.strip()[:2000],
-                      'evidence': evidence or {}, 'resumed': not raw.get('stopped', False), 'actor': owner}
-            attempt['reconciliation'] = record
-            row.metadata_ = attempt
-            flag_modified(row, 'metadata_')
+                      'confirmed_tokens': confirmed_tokens, 'confirmed_cost_microusd': confirmed_cost,
+                      'estimated_tokens': estimated_tokens, 'estimated_cost_microusd': estimated_cost,
+                      'basis': PROVIDER_SETTLEMENT_BASIS if receipt is not None else RESERVED_SETTLEMENT_BASIS,
+                      'reason': public(reason.strip()[:2000]), 'evidence': public(evidence or {}), 'actor': owner}
+            if receipt is not None:
+                record['provider_receipt'] = receipt
+            row.metadata_ = {**attempt, 'reconciliation': record}
+            if tokens > reserve_tokens or cost > reserve_cost:
+                raw['stopped'], raw['stop_reason'] = True, 'provider_overrun'
+            elif not _pending_attempts(attempts):
+                raw['stopped'], raw['stop_reason'] = False, ''
+            record['resumed'] = not raw['stopped']
             metadata['model_usage'] = raw
             session.metadata_ = metadata
             db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='model_accounting_reconciled',
-                               human_involved=True, human_decision='settle_reserved', metadata_=record))
+                               human_involved=True, human_decision='settle_provider' if receipt is not None
+                               else 'settle_reserved', metadata_=record))
             await db.commit()
             return {'usage': raw, 'reconciliation': record}
 
     async def resume_if_settled(self, sid: str, owner: str, reason: str) -> dict:
-        """Owner resumes unknown-usage accounting once every unknown attempt is settled."""
+        """Owner resumes after all unresolved reservations have been reviewed."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise HTTPException(422, 'A resume reason is required')
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
-            metadata = dict(session.metadata_ or {})
-            raw = dict(metadata.get('model_usage') or {})
-            used, invalid = _read_usage(raw)
-            if invalid or not used['stopped'] or used['stop_reason'] != 'unknown_usage':
-                raise HTTPException(409, 'Accounting is not stopped for unknown usage')
-            rows = (await db.execute(select(DecisionLog).where(
-                DecisionLog.session_id == sid, DecisionLog.decision_type == 'model_attempt'))).scalars().all()
-            unsettled = [r.metadata_.get('id') for r in rows if (r.metadata_ or {}).get('state') == 'failed'
-                         and (r.metadata_ or {}).get('reported_cost_microusd') is None
-                         and not (r.metadata_ or {}).get('reconciliation')]
-            settled = sum(1 for r in rows if (r.metadata_ or {}).get('reconciliation'))
-            if unsettled or settled < used['unknown_usage_calls']:
-                raise HTTPException(409, {'code': 'unsettled_attempts', 'attempts': unsettled})
+            metadata, raw, used = _recovery_usage(session)
+            attempts = await _recovery_attempts(db, sid, owner, used)
+            if pending := _pending_attempts(attempts):
+                raise HTTPException(409, {'code': 'unsettled_attempts', 'attempts': pending})
             raw['stopped'], raw['stop_reason'] = False, ''
             metadata['model_usage'] = raw
             session.metadata_ = metadata
-            record = {'settled_attempts': settled, 'unknown_usage_calls': used['unknown_usage_calls'],
-                      'reason': reason.strip()[:2000], 'actor': owner}
+            record = {'settled_attempts': sum(bool(row.metadata_.get('reconciliation')) for row in attempts.values()),
+                      'unknown_usage_calls': used['unknown_usage_calls'],
+                      'reason': public(reason.strip()[:2000]), 'actor': owner}
             db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='model_accounting_resumed',
                                human_involved=True, human_decision='resume', metadata_=record))
             await db.commit()

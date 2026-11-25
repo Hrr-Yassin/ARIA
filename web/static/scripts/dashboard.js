@@ -1633,14 +1633,14 @@ function renderBudget() {
   engagement.appendChild(h('h3', null, 'Engagement ceiling'));
   engagement.appendChild(budgetLine('Model call reservations', budgetCount(usage.calls) + ' / ' + budgetCount(maxCalls), usage.calls, maxCalls));
   engagement.appendChild(budgetLine('Reserved tokens', budgetCount(usage.reserved_tokens, fmtCompact) + ' / ' + budgetCount(maxTokens, fmtCompact), usage.reserved_tokens, maxTokens,
-    usage.reported_tokens === null ? 'Reported token usage unavailable' : fmtInt(usage.reported_tokens) + ' tokens reported'));
+    usage.reported_tokens === null ? 'Accounted token usage unavailable' : fmtInt(usage.reported_tokens) + ' tokens accounted for'));
   engagement.appendChild(budgetLine('Reserved cost', fmtUsdMicro(usage.reserved_cost_microusd) + ' / ' + fmtUsdMicro(maxCost), usage.reserved_cost_microusd, maxCost,
-    fmtUsdMicro(usage.reported_cost_microusd) + ' reported, rounded up to micro-USD'));
+    fmtUsdMicro(usage.reported_cost_microusd) + ' accounted for, including any owner estimates'));
   if (usage.calls === 0 && usage.reserved_tokens === 0 && usage.reserved_cost_microusd === 0) {
     engagement.appendChild(h('div', 'budget-empty', 'No provider calls are recorded for this engagement.'));
   }
   if (usage.unknown_usage_calls) {
-    engagement.appendChild(h('div', 'budget-footnote', fmtInt(usage.unknown_usage_calls) + ' call(s) reported no token usage and remain charged at their reservation.'));
+    engagement.appendChild(h('div', 'budget-footnote', fmtInt(usage.unknown_usage_calls) + ' call(s) originally lacked token usage. Their reservations remain held.'));
   }
   if (usage.stopped) {
     const stopped = h('div', 'alert-row');

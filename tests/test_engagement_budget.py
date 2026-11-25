@@ -297,7 +297,7 @@ class EngagementBudgets(OfflineCase):
 
 
 class UnknownUsageReconciliation(EngagementBudgets):
-    async def test_owner_settles_at_reservation_and_resumes_with_audit(self):
+    async def configure_openrouter(self):
         from tests.test_provider_tariffs import fixture_quote
         from llm.provider_tariffs import select_quote
         quote = select_quote(*fixture_quote())
@@ -305,7 +305,11 @@ class UnknownUsageReconciliation(EngagementBudgets):
         await self.accounting.configure('engagement', 'owner', ModelLimits.model_validate({'tariffs': [{
             'provider': 'openrouter', 'model': quote['model'], 'quote_id': quote['id'],
             'microusd_per_million': quote['microusd_per_million']}]}))
-        attempt = await self.accounting.reserve('owner', 'openrouter', quote['model'], 'x', '')
+        return quote['model']
+
+    async def test_owner_settles_at_reservation_and_resumes_with_audit(self):
+        model = await self.configure_openrouter()
+        attempt = await self.accounting.reserve('owner', 'openrouter', model, 'x', '')
         row = next(row for row in self.rows if row.id == attempt['id'])
         self.db.get = AsyncMock(return_value=row)
         self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
@@ -318,17 +322,20 @@ class UnknownUsageReconciliation(EngagementBudgets):
         self.assertFalse(usage['stopped'])
         self.assertEqual(usage['reported_cost_microusd'], attempt['reserved_cost_microusd'])     # never understated
         self.assertEqual(result['reconciliation']['basis'], 'settled at full reservation (conservative)')
+        self.assertIsNone(result['reconciliation']['confirmed_cost_microusd'])
+        self.assertEqual(result['reconciliation']['estimated_cost_microusd'], attempt['reserved_cost_microusd'])
         self.assertEqual(self.rows[-1].decision_type, 'model_accounting_reconciled')
         self.assertTrue(self.rows[-1].human_involved)
         with self.assertRaises(HTTPException):          # cannot settle twice, nor when not stopped
             await self.accounting.reconcile_unknown('engagement', 'owner', attempt['id'], 'again')
         self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
-        await self.accounting.reserve('owner', 'openrouter', quote['model'], 'x', '')            # accounting resumed
+        await self.accounting.reserve('owner', 'openrouter', model, 'x', '')            # accounting resumed
 
     async def test_settlement_survives_reservation_and_owner_resume_requires_all_settled(self):
         from memory.database_models import DecisionLog
         failed = lambda i: DecisionLog(id=f'a{i}', session_id='engagement', user_id='owner', decision_type='model_attempt',
-            metadata_={'id': f'a{i}', 'state': 'failed', 'reported_cost_microusd': None, 'reserved_tokens': 100,
+            metadata_={'id': f'a{i}', 'state': 'failed', 'provider': 'openrouter',
+                       'reported_cost_microusd': None, 'reserved_tokens': 100,
                        'reserved_cost_microusd': 10})
         rows = [failed(1), failed(2)]
         # Canonical ledger after two unknown attempts (no auxiliary counters survive reservations).
@@ -343,3 +350,78 @@ class UnknownUsageReconciliation(EngagementBudgets):
         second = await self.accounting.reconcile_unknown('engagement', 'owner', 'a2', 'second')
         self.assertTrue(second['reconciliation']['resumed'])
         self.assertEqual(self.session.metadata_['model_usage']['reported_cost_microusd'], 20)
+
+    async def test_partial_settlements_do_not_charge_known_values_twice_or_resume_early(self):
+        model = await self.configure_openrouter()
+        first, second = [await self.accounting.reserve('owner', 'openrouter', model, 'x', '') for _ in range(2)]
+        rows = [row for row in self.rows if row.decision_type == 'model_attempt']
+        self.db.get = AsyncMock(side_effect=rows)
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
+        await self.accounting.settle(first, {'success': True, 'tokens_used': 5})
+        await self.accounting.settle(second, {'success': False, 'error': 'timeout', 'cost_microusd': 3})
+        self.db.execute.return_value = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+        record = await self.accounting.reconcile_unknown('engagement', 'owner', first['id'], 'Settle missing cost')
+        self.assertTrue(record['usage']['stopped'])
+        self.assertEqual(record['usage']['reported_tokens'], 5)
+        self.assertEqual(record['reconciliation']['confirmed_tokens'], 5)
+        self.assertIsNone(record['reconciliation']['estimated_tokens'])
+        with self.assertRaises(HTTPException) as denial:
+            await self.accounting.resume_if_settled('engagement', 'owner', 'Attempt early resume')
+        self.assertEqual(denial.exception.detail['attempts'], [second['id']])
+
+        record = await self.accounting.reconcile_unknown('engagement', 'owner', second['id'], 'Settle missing tokens')
+        self.assertFalse(record['usage']['stopped'])
+        self.assertEqual(record['usage']['reported_cost_microusd'], first['reserved_cost_microusd'] + 3)
+        self.assertEqual(record['reconciliation']['confirmed_cost_microusd'], 3)
+        self.assertEqual(record['reconciliation']['estimated_tokens'], second['reserved_tokens'])
+        self.assertIsNone(rows[1].metadata_['reported_tokens'])
+
+    async def test_missing_generation_id_ignores_owner_supplied_receipt_and_keeps_lock(self):
+        model = await self.configure_openrouter()
+        attempt = await self.accounting.reserve('owner', 'openrouter', model, 'x', '')
+        row = next(row for row in self.rows if row.id == attempt['id'])
+        self.db.get = AsyncMock(return_value=row)
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
+        await self.accounting.settle(attempt, {'success': False, 'error': 'rate_limited'})
+        self.db.commit.reset_mock()
+        with patch('llm.openrouter_client.fetch_generation_usage', AsyncMock()) as fetch:
+            with self.assertRaises(HTTPException) as denied:
+                await self.accounting.reconcile_unknown('engagement', 'owner', attempt['id'], 'Review receipt',
+                    {'generation_id': 'gen-owner-supplied', 'actual_cost': 0}, method='provider_receipt')
+            fetch.assert_not_awaited()
+        self.assertEqual(denied.exception.detail['code'], 'model_provider_generation_missing')
+        self.assertTrue(self.session.metadata_['model_usage']['stopped'])
+        self.assertNotIn('reconciliation', row.metadata_)
+        self.db.commit.assert_not_awaited()
+
+    async def test_unknown_response_cannot_downgrade_a_provider_overrun(self):
+        model = await self.configure_openrouter()
+        first, second = [await self.accounting.reserve('owner', 'openrouter', model, 'x', '') for _ in range(2)]
+        self.db.get = AsyncMock(side_effect=[row for row in self.rows if row.decision_type == 'model_attempt'])
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
+        await self.accounting.settle(first, {'success': True, 'tokens_used': first['reserved_tokens'] + 1,
+                                             'cost_microusd': 0})
+        await self.accounting.settle(second, {'success': False, 'error': 'rate_limited'})
+        self.assertEqual(self.session.metadata_['model_usage']['stop_reason'], 'provider_overrun')
+
+    async def test_verified_receipt_conflict_leaves_the_original_attempt_unsettled(self):
+        model = await self.configure_openrouter()
+        attempt = await self.accounting.reserve('owner', 'openrouter', model, 'x', '', provider_key_id='key')
+        row = next(row for row in self.rows if row.id == attempt['id'])
+        self.db.get = AsyncMock(return_value=row)
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
+        await self.accounting.settle(attempt, {'success': True, 'tokens_used': 12,
+                                             'provider_usage': {'id': 'gen-verified', 'model': model}})
+        self.db.execute.return_value = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row]))
+        self.db.commit.reset_mock()
+        with patch.object(self.accounting, '_provider_receipt', AsyncMock(return_value=(
+                ('gen-verified', model, 'key'), {'total_tokens': 0, 'cost_microusd': 0}))):
+            with self.assertRaises(HTTPException) as denied:
+                await self.accounting.reconcile_unknown('engagement', 'owner', attempt['id'],
+                                                        'Compare recorded usage', method='provider_receipt')
+        self.assertEqual(denied.exception.detail['code'], 'model_provider_receipt_mismatch')
+        self.assertEqual(self.session.metadata_['model_usage']['reported_tokens'], 12)
+        self.assertTrue(self.session.metadata_['model_usage']['stopped'])
+        self.assertNotIn('reconciliation', row.metadata_)
+        self.db.commit.assert_not_awaited()

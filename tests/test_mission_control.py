@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.auth import TokenData, create_token
-from api.routers.mission import team_event
+from api.routers.mission import public_model_attempt, team_event
 from llm.engagement_budget import ModelLimits, admission_snapshot
 from memory.campaign_observability import append_operation
 from memory.command_registry import CommandEntry
@@ -116,6 +116,36 @@ class MissionControlTests(OfflineCase):
         self.assertEqual(attempt['provider_usage'], {'cost': '0.000021'})
         self.assertEqual(attempt['timings']['pool_attempt_ms'], 32.5)
         self.assertIsNone(attempt['timings']['provider_attempt_ms'])
+
+    def test_model_reconciliation_projection_preserves_legacy_estimates_and_verified_zero(self):
+        from llm.engagement_budget import PROVIDER_SETTLEMENT_BASIS, RESERVED_SETTLEMENT_BASIS
+
+        row = {'id': 'model-attempt', 'session_id': SID, 'provider': 'openrouter', 'model': 'vendor/model',
+               'state': 'failed', 'reserved_tokens': 10797, 'reserved_cost_microusd': 315,
+               'reported_tokens': 10, 'reported_cost_microusd': None}
+        settlement = {'attempt_id': row['id'], 'basis': RESERVED_SETTLEMENT_BASIS,
+                      'settled_tokens': 10797, 'settled_cost_microusd': 315,
+                      'evidence': {'provider_receipt': {'cost': '0'}}, 'actor': 'private-owner'}
+        projected = public_model_attempt(SID, {**row, 'reconciliation': settlement})
+        self.assertEqual(projected.reported_tokens, 10)
+        self.assertIsNone(projected.reported_cost_microusd)
+        self.assertEqual(projected.reconciliation.estimated_cost_microusd, 315)
+        self.assertIsNone(projected.reconciliation.estimated_tokens)
+        self.assertIsNone(projected.reconciliation.confirmed_cost_microusd)
+        self.assertNotIn('private-owner', projected.model_dump_json())
+
+        generation = {'id': 'gen-fixture', 'model': 'vendor/model'}
+        row.update(provider_usage=generation, reported_tokens=None)
+        verified = {'attempt_id': row['id'], 'basis': PROVIDER_SETTLEMENT_BASIS, 'confirmed_tokens': 0,
+                    'confirmed_cost_microusd': 0, 'provider_receipt': {**generation, 'cost': '0',
+                                                                        'cost_microusd': 0, 'total_tokens': 0}}
+        projected = public_model_attempt(SID, {**row, 'reconciliation': verified})
+        self.assertEqual(projected.reconciliation.provider_receipt.cost, '0')
+        self.assertEqual(projected.reconciliation.confirmed_tokens, 0)
+        self.assertIsNone(projected.reconciliation.estimated_cost_microusd)
+        for unbound in ({**verified, 'attempt_id': 'wrong-attempt'}, {**verified, 'provider_receipt': {
+                **verified['provider_receipt'], 'id': 'gen-wrong'}}):
+            self.assertIsNone(public_model_attempt(SID, {**row, 'reconciliation': unbound}).reconciliation)
 
     async def test_event_endpoints_require_owner_even_for_admin(self):
         with patch('api.routers.mission.team_store.event_page', AsyncMock()) as ledger:

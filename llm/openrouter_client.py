@@ -1,9 +1,15 @@
 """
 PentestAI v8 — OpenRouter Client
 """
+from datetime import timezone
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, localcontext
+from email.utils import format_datetime, parsedate_to_datetime
+import re
 import time
-from decimal import Decimal, InvalidOperation
+
 import httpx
+from fastapi import HTTPException
+
 from config.settings import settings
 from llm.base_llm import BaseLLMClient, usage_metrics, response_schema, output_limit
 from llm.request_metrics import RequestMetrics, token_components
@@ -51,30 +57,92 @@ def provider_receipt(data: dict) -> dict:
 def rate_limit_diagnostics(response) -> dict:
     """Sanitized, bounded facts from a 429 so the cause can be distinguished later.
 
-    Keeps the provider's error code and message, the upstream provider name and
-    rate-limit headers. Never the request, credentials or raw upstream payload.
+    Retains fixed reason codes and parsed retry metadata. Provider-supplied text can
+    contain request data and must not be persisted.
     """
-    import re as _re
+    def numeric(value):
+        return value if isinstance(value, str) and re.fullmatch(r'[0-9]{1,16}', value) else None
 
-    def clean(value, limit):
-        return _re.sub(r'[^\x20-\x7e]', '', str(value))[:limit] if value is not None else None
+    def retry_after(value):
+        seconds = numeric(value)
+        if seconds is not None:
+            return seconds
+        if not isinstance(value, str) or not re.fullmatch(
+                r'[A-Za-z]{3}, [0-9]{2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT', value):
+            return None
+        try:
+            return format_datetime(parsedate_to_datetime(value).astimezone(timezone.utc), usegmt=True)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
     headers = getattr(response, 'headers', {}) or {}
     out = {'http_status': getattr(response, 'status_code', None),
-           'retry_after': clean(headers.get('retry-after'), 40),
-           'ratelimit': {name: clean(headers.get(name), 40) for name in
-                         ('x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset') if headers.get(name)}}
+           'retry_after': retry_after(headers.get('retry-after')),
+           'ratelimit': {name: value for name in
+                         ('x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset')
+                         if (value := numeric(headers.get(name))) is not None}}
     try:
         body = response.json()
     except Exception:  # noqa: BLE001 - diagnostics are best effort
         body = None
     error = body.get('error') if isinstance(body, dict) else None
     if isinstance(error, dict):
-        raw_metadata = error.get('metadata')
-        metadata: dict = raw_metadata if isinstance(raw_metadata, dict) else {}
-        out.update(code=error.get('code') if isinstance(error.get('code'), (int, str)) else None,
-                   message=clean(error.get('message'), 200),
-                   provider_name=clean(metadata.get('provider_name'), 60))
+        code = error.get('code')
+        if type(code) is int and 400 <= code <= 599:
+            out['code'] = code
+        metadata = error.get('metadata')
+        source = metadata.get('limit_source') if isinstance(metadata, dict) else None
+        if source in ('upstream_provider_shared_pool', 'openrouter_free_tier_per_minute', 'openrouter_free_tier_daily'):
+            out['limit_source'] = source
+        retry_seconds = metadata.get('retry_after_seconds') if isinstance(metadata, dict) else None
+        if type(retry_seconds) is int and 0 <= retry_seconds <= 31_536_000:
+            out['retry_after_seconds'] = retry_seconds
+        message = error.get('message')
+        if isinstance(message, str):
+            message = message[:2000].lower()
+            if 'insufficient credits' in message:
+                out['reason_hint'] = 'insufficient_credits'
+            elif 'rate limit' in message or 'rate-limit' in message:
+                out['reason_hint'] = 'rate_limit'
     return out
+
+
+def valid_generation_id(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r'gen-[A-Za-z0-9_-]{1,196}', value))
+
+
+async def fetch_generation_usage(api_key: str, generation_id: str, model: str) -> dict:
+    """Read precisely one OpenRouter generation on its original key. No content is exported."""
+    def unavailable(status: int | None = None) -> HTTPException:
+        detail = {'code': 'model_provider_receipt_unavailable', 'message': 'OpenRouter usage could not be verified'}
+        if status is not None:
+            detail['provider_http_status'] = status
+        return HTTPException(409, detail)
+
+    if not valid_generation_id(generation_id):
+        raise unavailable()
+    try:
+        async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
+            response = await client.get('https://openrouter.ai/api/v1/generation', params={'id': generation_id},
+                                        headers={'Authorization': f'Bearer {api_key}'})
+        if response.status_code != 200:
+            raise unavailable(response.status_code)
+        data = response.json(parse_float=Decimal)['data']
+        if data['id'] != generation_id or data['model'] != model:
+            raise unavailable()
+        incoming, outgoing = data['native_tokens_prompt'], data['native_tokens_completion']
+        cost = Decimal(str(data['total_cost']))
+        if (type(incoming) is not int or type(outgoing) is not int
+                or incoming < 0 or outgoing < 0 or incoming + outgoing > 2**53 - 1
+                or not cost.is_finite() or not 0 <= cost <= Decimal(2**53 - 1) / 1_000_000):
+            raise unavailable()
+        with localcontext() as context:
+            context.prec = max(context.prec, len(cost.as_tuple().digits) + 6)
+            cost_microusd = int((cost * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+        return {'id': generation_id, 'model': model, 'prompt_tokens': incoming, 'completion_tokens': outgoing,
+                'total_tokens': incoming + outgoing, 'cost': str(cost), 'cost_microusd': cost_microusd}
+    except (httpx.HTTPError, KeyError, InvalidOperation, TypeError, ValueError, RecursionError):
+        raise unavailable() from None
 
 
 class OpenRouterClient(BaseLLMClient):

@@ -69,8 +69,10 @@ def select_quote(model: str, catalog: list, endpoints: dict) -> dict:
 
 
 def checked_quote(metadata: dict, tariff) -> dict:
-    quote = (metadata.get('model_tariffs') or {}).get(tariff.model)
-    if not quote or quote.get('id') != tariff.quote_id or quote.get('provider') != tariff.provider or quote.get('model') != tariff.model:
+    quotes = metadata.get('model_tariffs')
+    quote = quotes.get(tariff.model) if isinstance(quotes, dict) else None
+    if (not isinstance(quote, dict) or not tariff.quote_id or quote.get('id') != tariff.quote_id
+            or quote.get('provider') != tariff.provider or quote.get('model') != tariff.model):
         raise tariff_error('Refresh the authenticated tariff before approving this model')
     try:
         expiry = datetime.fromisoformat(quote['expires_at'])
@@ -79,7 +81,8 @@ def checked_quote(metadata: dict, tariff) -> dict:
         fresh = False
     if not fresh:
         raise tariff_error('Tariff expired; refresh pricing and approve again')
-    if tariff.microusd_per_million != quote['microusd_per_million']:
+    rate = quote.get('microusd_per_million')
+    if type(rate) is not int or tariff.microusd_per_million != rate:
         raise tariff_error('Approved tariff must match the verified provider price')
     return quote
 

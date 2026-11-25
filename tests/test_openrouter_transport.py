@@ -108,10 +108,11 @@ class OpenRouterTransport(OfflineCase):
         pool = LLMPoolManager()
         pool._pools['owner'] = UserPool('owner', [
             KeyState('openrouter', 'fixture', pool.encrypt_key('fake-secret')),
+            KeyState('openrouter', 'alternate', pool.encrypt_key('second-fixture-key')),
         ])
         tariff = {'endpoint': 'sample', 'input_usd_per_million': '0.01', 'output_usd_per_million': '0.02'}
         client = AsyncMock()
-        client.post.return_value = httpx.Response(429)
+        client.post.return_value = httpx.Response(429, headers={'Retry-After': '7'})
         cm = AsyncMock()
         cm.__aenter__.return_value = client
         token = saved_review.set(True)
@@ -139,8 +140,11 @@ class OpenRouterTransport(OfflineCase):
                 self.assertEqual(result['error'], 'rate_limited')
                 self.assertEqual(reserve.await_count, 2)
                 self.assertEqual(reserve.await_args_list[0].kwargs, {'check_only': True})
+                self.assertEqual(reserve.await_args_list[1].kwargs, {'provider_key_id': 'fixture'})
+                reserve_key.assert_awaited_once_with('owner', 'fixture')
                 settle.assert_awaited_once()
                 client.post.assert_awaited_once()
+                self.assertEqual(result['provider_error']['retry_after'], '7')
                 body = json.loads(client.post.await_args.kwargs['content'])
                 self.assertEqual(body['messages'][-1]['content'], reserve.await_args.args[3])
                 self.assertEqual(validate_review_json(body['messages'][-1]['content'], wrapped=True), json.loads(prompt))
@@ -268,10 +272,76 @@ class RateLimitDiagnostics(OfflineCase):
         from llm.openrouter_client import rate_limit_diagnostics
         response = httpx.Response(429, headers={'retry-after': '7', 'x-ratelimit-remaining': '0'}, json={
             'error': {'code': 429, 'message': 'deepseek/deepseek-v4-flash is temporarily rate-limited upstream',
-                      'metadata': {'provider_name': 'Baidu', 'raw': 'x' * 5000}}})
+                      'metadata': {'provider_name': 'Baidu', 'raw': 'x' * 5000,
+                                   'limit_source': 'upstream_provider_shared_pool'}}})
         out = rate_limit_diagnostics(response)
-        self.assertEqual((out['http_status'], out['retry_after'], out['provider_name'], out['code']), (429, '7', 'Baidu', 429))
+        self.assertEqual((out['http_status'], out['retry_after'], out['reason_hint'], out['code']), (429, '7', 'rate_limit', 429))
         self.assertEqual(out['ratelimit'], {'x-ratelimit-remaining': '0'})
+        self.assertEqual(out['limit_source'], 'upstream_provider_shared_pool')
         self.assertNotIn('raw', out)
-        self.assertLessEqual(len(out['message']), 200)
+        self.assertNotIn('message', out)
+        self.assertNotIn('provider_name', out)
         self.assertEqual(rate_limit_diagnostics(httpx.Response(429, text='not json'))['http_status'], 429)
+
+    def test_retry_after_date_and_upstream_wait_are_allowlisted_diagnostics(self):
+        from llm.openrouter_client import rate_limit_diagnostics
+
+        date = 'Wed, 21 Oct 2015 07:28:00 GMT'
+        response = httpx.Response(429, headers={'Retry-After': date}, json={'error': {
+            'code': 429, 'metadata': {'limit_source': 'upstream_provider_shared_pool', 'retry_after_seconds': 59,
+                                      'raw': 'not recorded'}}})
+        self.assertEqual(rate_limit_diagnostics(response), {'http_status': 429, 'retry_after': date,
+            'ratelimit': {}, 'code': 429, 'limit_source': 'upstream_provider_shared_pool', 'retry_after_seconds': 59})
+        self.assertNotIn('limit_source', rate_limit_diagnostics(httpx.Response(429)))
+
+    def test_429_discards_arbitrary_provider_text(self):
+        import httpx
+        from llm.openrouter_client import rate_limit_diagnostics
+        private = 'private-fixture-data'
+        response = httpx.Response(429, headers={'retry-after': private, 'x-ratelimit-reset': private},
+                                  json={'error': {'code': private, 'message': f'insufficient credits: {private}',
+                                                  'metadata': {'provider_name': private, 'limit_source': private}}})
+        self.assertEqual(rate_limit_diagnostics(response), {
+            'http_status': 429, 'retry_after': None, 'ratelimit': {}, 'reason_hint': 'insufficient_credits',
+        })
+
+    async def test_generation_lookup_only_accepts_bound_authoritative_counts_and_cost(self):
+        from fastapi import HTTPException
+        from llm.openrouter_client import fetch_generation_usage
+
+        model = 'deepseek/deepseek-v4-flash'
+        client = AsyncMock()
+        manager = AsyncMock()
+        manager.__aenter__.return_value = client
+        generation = {'id': 'gen-fixture', 'model': model, 'native_tokens_prompt': 0,
+                      'native_tokens_completion': 0, 'total_cost': 0, 'provider_responses': ['private-data']}
+        with patch('llm.openrouter_client.httpx.AsyncClient', return_value=manager) as transport:
+            with self.assertRaises(HTTPException):
+                await fetch_generation_usage('fixture-key', 'req-not-a-generation', model)
+            transport.assert_not_called()
+            client.get.return_value = httpx.Response(200, json={'data': generation})
+            result = await fetch_generation_usage('fixture-key', 'gen-fixture', model)
+            self.assertEqual(result, {'id': 'gen-fixture', 'model': model, 'prompt_tokens': 0,
+                'completion_tokens': 0, 'total_tokens': 0, 'cost': '0', 'cost_microusd': 0})
+            client.get.assert_awaited_once_with('https://openrouter.ai/api/v1/generation',
+                params={'id': 'gen-fixture'}, headers={'Authorization': 'Bearer fixture-key'})
+
+            client.get.return_value = httpx.Response(200, json={'data': {**generation,
+                'native_tokens_prompt': 11, 'native_tokens_completion': 7, 'total_cost': '0.000001000000000000000000000000000001'}})
+            usage = await fetch_generation_usage('fixture-key', 'gen-fixture', model)
+            self.assertEqual((usage['total_tokens'], usage['cost_microusd']), (18, 2))
+
+            for payload in ({**generation, 'total_cost': None}, {**generation, 'model': 'different/model'},
+                            {**generation, 'id': 'gen-other'}):
+                client.get.return_value = httpx.Response(200, json={'data': payload})
+                with self.assertRaises(HTTPException) as denied:
+                    await fetch_generation_usage('fixture-key', 'gen-fixture', model)
+                self.assertEqual(denied.exception.detail['code'], 'model_provider_receipt_unavailable')
+            client.get.reset_mock()
+            client.get.return_value = httpx.Response(404, text='private error body')
+            with self.assertRaises(HTTPException) as denied:
+                await fetch_generation_usage('fixture-key', 'gen-fixture', model)
+            self.assertEqual(denied.exception.detail['provider_http_status'], 404)
+            self.assertNotIn('private error body', str(denied.exception.detail))
+            client.get.assert_awaited_once()
+            client.post.assert_not_awaited()

@@ -19,8 +19,6 @@ import uvicorn
 import psutil
 from playwright.async_api import async_playwright, expect
 
-from integration.mission_fixture import ALPHA, OWNER, Fixture, settings
-
 ROOT = Path(__file__).resolve().parents[1]
 METRICS = """() => {
     const navigation = performance.getEntriesByType('navigation')[0];
@@ -79,6 +77,8 @@ def with_staged_dashboard(application, assets: Path):
 
 
 async def sign_in(page, base, mission=False):
+    from integration.mission_fixture import ALPHA, OWNER
+
     await page.goto(base + ("/login?next=mission" if mission else "/login"))
     await page.get_by_label("Username").fill(OWNER)
     await page.get_by_label("Password").fill("fixture-only-password")
@@ -193,6 +193,8 @@ async def loopback_server(application):
 
 
 async def main(args):
+    from integration.mission_fixture import Fixture, settings
+
     out = ROOT / ".local-lab" / "mission-control" / f"{args.stage}-{args.browser}"
     out.mkdir(parents=True, exist_ok=True)
     fixture = Fixture(current=args.stage == "after")

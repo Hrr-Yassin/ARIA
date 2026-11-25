@@ -45,6 +45,20 @@ class ProviderTariffs(OfflineCase):
         endpoints['endpoints'][0]['pricing']['request'] = '0.001'
         with self.assertRaises(HTTPException): select_quote(model, catalog, endpoints)
 
+    async def test_malformed_stored_quotes_fail_with_tariff_error(self):
+        quote = select_quote(*fixture_quote())
+        model = quote['model']
+        tariff = SimpleNamespace(model=model, provider='openrouter', quote_id=quote['id'],
+                                 microusd_per_million=quote['microusd_per_million'])
+        missing_rate = dict(quote)
+        del missing_rate['microusd_per_million']
+        for quotes in (['invalid'], {model: ['invalid']}, {model: missing_rate},
+                       {model: {**quote, 'microusd_per_million': float(tariff.microusd_per_million)}}):
+            with self.subTest(quotes=quotes), self.assertRaises(HTTPException) as error:
+                checked_quote({'model_tariffs': quotes}, tariff)
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(error.exception.detail['code'], 'model_tariff_invalid')
+
     async def test_authentication_failure_is_sanitized_and_never_infers(self):
         db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
             scalars=lambda: SimpleNamespace(all=lambda: [SimpleNamespace(encrypted_key='cipher')]))))

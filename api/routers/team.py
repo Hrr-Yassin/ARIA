@@ -1,6 +1,7 @@
 """Owner-only durable tasks, evidence, coverage, events and model accounting."""
 import uuid
 import asyncio
+from typing import Literal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field
 from api.auth import TokenData, get_current_user
@@ -131,9 +132,20 @@ class ReconcileAttempt(Strict):
 
 @router.post('/{session_id}/model-budget/reconcile')
 async def reconcile_model_attempt(session_id: str, body: ReconcileAttempt, user: TokenData = Depends(get_current_user)):
-    """Owner settles an unknown-usage attempt at its full reservation; audited."""
-    return await model_accounting.reconcile_unknown(session_id, user.user_id, body.attempt_id, body.reason, body.evidence)
+    """Owner settles missing usage using a bound receipt or a conservative estimate."""
+    return await model_accounting.reconcile_unknown(session_id, user.user_id, body.attempt_id, body.reason,
+                                                    body.evidence, method=body.method)
 
+
+class ResumeAccounting(Strict):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+@router.post('/{session_id}/model-budget/resume')
+async def resume_model_accounting(session_id: str, body: ResumeAccounting, user: TokenData = Depends(get_current_user)):
+    return await model_accounting.resume_if_settled(session_id, user.user_id, body.reason)
+
+    method: Literal['reserved', 'provider_receipt'] = 'reserved'
 
 @router.post('/{session_id}/model-tariff/refresh')
 async def refresh_model_tariff(session_id: str, user: TokenData = Depends(get_current_user)):

@@ -10,7 +10,8 @@ type Series = [name: string, read: (row: Json) => number | null]
 const time = (row: Json): number => Date.parse(text(row.timestamp))
 const dollar = (value: unknown) => { const amount = number(value); return amount === null ? null : amount / 1e6 }
 function nativeCost(row: Json): number | null {
-  const cost = object(row.provider_usage)?.cost
+  const receipt = object(object(row.reconciliation)?.provider_receipt) ?? object(row.provider_usage)
+  const cost = receipt?.cost
   return typeof cost === 'string' && /^\d*(\.\d+)?([eE][+-]?\d+)?$/.test(cost) && cost ? number(Number(cost)) : null
 }
 export function latency(row: Json): number | null {
@@ -41,10 +42,12 @@ export function seriesFor(kind: AttemptKind, attempts: Json[]) {
     return [...groups].map(([name, data]) => ({ name, data, type: 'bar', emphasis: { focus: 'series' } }))
   }
   const series: Record<Exclude<AttemptKind, 'distribution'>, Series[]> = {
-    tokens: [['Reserved', row => number(row.reserved_tokens)], ['Reported total', row => number(row.reported_tokens)],
+    tokens: [['Reserved', row => number(row.reserved_tokens)],
+      ['Provider-reported total', row => number(object(row.reconciliation)?.confirmed_tokens ?? row.reported_tokens)],
+      ['Owner estimate', row => number(object(row.reconciliation)?.estimated_tokens)],
       ['Input', row => number(row.input_tokens)], ['Output', row => number(row.output_tokens)]],
-    cost: [['Reserved', row => dollar(row.reserved_cost_microusd)], ['Reported estimate', row => dollar(row.reported_cost_microusd)],
-      ['Provider receipt', nativeCost]],
+    cost: [['Reserved', row => dollar(row.reserved_cost_microusd)], ['Reported cost (rounded)', row => dollar(row.reported_cost_microusd)],
+      ['Owner estimate', row => dollar(object(row.reconciliation)?.estimated_cost_microusd)], ['Provider receipt', nativeCost]],
     latency: [['Pool attempt', latency], ['HTTP request', row => number(object(row.timings)?.provider_attempt_ms)],
       ['Provider reported', row => number(object(row.timings)?.provider_reported_total_ms)]],
     volume: [['Reserved', () => 1], ['Succeeded', row => row.state === 'succeeded' ? 1 : 0],

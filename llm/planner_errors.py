@@ -19,6 +19,7 @@ MESSAGES = {
     'validation_budget_exhausted': 'Model validation budget is exhausted.',
     'local_model_request_failed': 'Local model request failed. Check server compatibility and availability.',
     'provider_timeout': 'Model provider timed out.',
+    'rate_limited': 'The model provider returned HTTP 429. The review produced no result.',
     'saved_review_privacy_rejected': 'The saved review failed its data-sharing checks. Check the assigned evidence and its redaction.',
     'model_output_truncated': 'Model output reached its token limit before completion; no proposal was accepted.',
     'malformed_model_output': 'Model returned an invalid or incomplete structured response; no proposal was accepted.',

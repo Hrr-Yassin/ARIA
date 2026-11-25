@@ -1238,7 +1238,7 @@ export function analytics(store: MissionStore, detail: Detail, lazy: Lazy, filte
       el('p', 'subtle', data ? count(filtered.length) + ' matching reservations · ' + count(attempts.length) + ' retained attempt records · maximum ' +
         count(data.attempts_limit) + (omitted ? ' · ' + count(omitted) + (omitted === 1 ? ' record' : ' records') + ' could not be attributed' : '') +
         (invalidTimestamps ? ' · ' + invalidTimestamps + ' have unavailable timestamps' : '') : 'Waiting for the accounting source.'),
-      ...(data ? [fields([['Settled attempts', count(settled.length)], ['Failed', count(failed.length) + ' · ' + measureRate(failed.length)],
+      ...(data ? [fields([['Completed provider attempts', count(settled.length)], ['Failed', count(failed.length) + ' · ' + measureRate(failed.length)],
         ['Recorded timeouts', count(failed.filter(row => timeouts.includes(text(row.error_code))).length) + ' · ' +
           measureRate(failed.filter(row => timeouts.includes(text(row.error_code))).length)]])] : []),
       ...providerGroups.map(group => {
@@ -1265,17 +1265,30 @@ export function analytics(store: MissionStore, detail: Detail, lazy: Lazy, filte
             countChart('Campaign events per observed day', [...campaignCounts].sort(([a], [b]) => a.localeCompare(b)))] :
             [empty('No campaign events available in the current window.')])]
       })),
-    card('Attempt records', filtered.length ? [windowed([...filtered].reverse(), row => recordButton(
-      text(row.model, 'Model attempt'), human(row.provider) + ' · ' + date(row.timestamp), row.state,
-      () => detail('Physical model attempt', [recordFields(row, ['id', 'provider', 'state', 'session_id', 'campaign_id', 'task_id',
-        'run_id', 'timestamp', 'finished_at', 'reserved_tokens', 'reported_tokens', 'input_tokens', 'output_tokens', 'logical_request_id',
-        'attempt_index']), fields([['Requested model', text(row.model, 'Unknown')],
-        ['Provider-reported model', text(row.provider_reported_model, 'Unavailable')],
-        ['Reserved cost', money(row.reserved_cost_microusd)],
-        ['Reported cost estimate', money(row.reported_cost_microusd)],
-        ['Pool attempt time', number(object(row.timings)?.pool_attempt_ms) !== null ? count(object(row.timings)?.pool_attempt_ms) + ' ms' : 'Unknown'],
-        ['Outcome', timeouts.includes(text(row.error_code)) ? 'Timeout' : human(row.state)],
-        ['Failure reason', row.state === 'failed' ? human(row.error_code, 'Not recorded') : 'Not applicable']])])), 'Model attempts')] :
+    card('Attempt records', filtered.length ? [windowed([...filtered].reverse(), row => {
+      const reconciliation = object(row.reconciliation)
+      const receipt = object(reconciliation?.provider_receipt) ?? object(row.provider_usage)
+      const actualCost = text(receipt?.cost)
+      const reconciliationLabel = reconciliation?.method === 'reserved' ? 'Owner estimate recorded' :
+        reconciliation?.method === 'provider_receipt' ? 'Provider receipt verified' :
+          row.state === 'reserved' ? 'Awaiting response' : 'No reconciliation recorded'
+      return recordButton(text(row.model, 'Model attempt'), human(row.provider) + ' · ' + date(row.timestamp), row.state,
+        () => detail('Physical model attempt', [recordFields(row, ['id', 'provider', 'state', 'session_id', 'campaign_id', 'task_id',
+          'run_id', 'timestamp', 'finished_at', 'reserved_tokens', 'input_tokens', 'output_tokens', 'logical_request_id',
+          'attempt_index']), fields([['Requested model', text(row.model, 'Unknown')],
+          ['Provider-reported model', text(row.provider_reported_model, 'Unavailable')],
+          ['Reserved cost', money(row.reserved_cost_microusd)],
+          ['Provider-reported tokens', count(reconciliation?.confirmed_tokens ?? row.reported_tokens)],
+          ['Provider-reported cost', actualCost ? '$' + actualCost : money(reconciliation?.confirmed_cost_microusd ?? row.reported_cost_microusd)],
+          ['Reconciliation', reconciliationLabel],
+          ...(reconciliation?.method === 'reserved' ? [
+            ['Owner-estimated tokens', count(reconciliation.estimated_tokens, 'None')],
+            ['Owner-estimated cost', number(reconciliation.estimated_cost_microusd) === null ? 'None' : money(reconciliation.estimated_cost_microusd)]
+          ] as [string, string][] : []),
+          ['Pool attempt time', number(object(row.timings)?.pool_attempt_ms) !== null ? count(object(row.timings)?.pool_attempt_ms) + ' ms' : 'Unknown'],
+          ['Outcome', timeouts.includes(text(row.error_code)) ? 'Timeout' : human(row.state)],
+          ['Failure reason', row.state === 'failed' ? human(row.error_code, 'Not recorded') : 'Not applicable']])]))
+    }, 'Model attempts')] :
       [empty('No retained attempts match these filters.')])
   ]
 }

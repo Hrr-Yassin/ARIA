@@ -408,6 +408,15 @@ async def scenarios(page, base, out, fixture, errors):
         await expect(page.locator(READY)).to_have_count(1)
         await expect(app.get_by_text('Admission blocked', exact=True)).to_be_visible()
         await expect(app.get_by_text('3,926 tokens available · 8,192 minimum reservation', exact=True)).to_be_visible()
+        for label, value in (
+            ('Cost reservation headroom', '$0.96'),
+            ('Accounted cost subtotal', '$0.027'),
+            ('Attempts originally missing token usage', '1'),
+            ('Attempts originally missing cost', '1'),
+        ):
+            field = app.get_by_text(label, exact=True)
+            await expect(field).to_be_visible()
+            await expect(field.locator('xpath=following-sibling::dd[1]')).to_have_text(value)
         await expect(app.get_by_text('1 · 6.7%', exact=True)).to_have_count(2)
         await app.get_by_label('Model', exact=True).select_option('fixture-reviewed')
         await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')

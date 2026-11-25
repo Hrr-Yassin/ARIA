@@ -496,7 +496,8 @@ class LLMPoolManager:
                 budget = current_budget.get()
                 if budget is not None and not budget.reserve(prompt, system, 4096):
                     return {'success':False, 'content':'', 'error':'validation_budget_exhausted', 'provider':'none'}
-                attempt = await model_accounting.reserve(user_id, key_state.provider, model, prompt, system)
+                reserve_options = {'provider_key_id': key_state.key_id} if key_state.provider == 'openrouter' else {}
+                attempt = await model_accounting.reserve(user_id, key_state.provider, model, prompt, system, **reserve_options)
                 if key_state.provider == 'openrouter':
                     client.tariff = attempt.get('tariff')
                 result = {'success': False, 'content': '', 'error': 'provider_request_failed'}

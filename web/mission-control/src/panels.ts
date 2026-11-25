@@ -94,10 +94,10 @@ export function budgetSummary(value: Json, expanded = false) {
   ]
   if (expanded) {
     children.splice(3, 0, fields([
-      ['Calls remaining', count(remaining?.calls)], ['Token headroom', count(remaining?.tokens)], ['Cost headroom', money(remaining?.cost_microusd)],
-      ['Reported tokens', count(usage?.reported_tokens)], ['Reported cost estimate', money(usage?.reported_cost_microusd)],
-      ['Unknown token usage', count(usage?.unknown_usage_calls)], ['Unknown cost', count(usage?.unknown_cost_calls)]
-    ]))
+      ['Calls remaining', count(remaining?.calls)], ['Token headroom', count(remaining?.tokens)], ['Cost reservation headroom', money(remaining?.cost_microusd)],
+      ['Accounted tokens', count(usage?.reported_tokens)], ['Accounted cost subtotal', money(usage?.reported_cost_microusd)],
+      ['Attempts originally missing token usage', count(usage?.unknown_usage_calls)], ['Attempts originally missing cost', count(usage?.unknown_cost_calls)]
+    ]), el('p', 'subtle', 'Accounted totals can include owner estimates. Open an attempt to see the recorded basis.'))
   }
   return children
 }
@@ -152,7 +152,10 @@ export function overview(store: MissionStore, go: Go, detail: Detail) {
   if (missionBlocker) alerts.push(el('p', '', text(missionBlocker.summary, text(missionBlocker.message, text(mission?.reason, human(mission?.reason_code))))))
   for (const row of blockers.slice(0, 4)) alerts.push(el('p', '', text(row.detail, human(row.code))))
   const stale = store.slot('budget').state === 'stale'
-  if (object(budget?.admission)?.state === 'blocked' && !stale) alerts.push(el('p', '', 'The engagement cannot reserve the minimum resources for a model attempt.'))
+  const modelAdmission = object(budget?.admission)
+  if (modelAdmission?.state === 'blocked' && !stale) {
+    for (const code of strings(modelAdmission.reasons)) alerts.push(el('p', '', admissionReasons[code] ?? human(code)))
+  }
   const hasUnavailable = ['run', 'campaign', 'budget'].some(key => ['unavailable', 'denied', 'stale', 'loading'].includes(store.slot(key as SourceKey).state))
   const blockerPanel = card('Current blockers', alerts.length ? alerts : [
     empty(hasUnavailable ? 'One or more blocker sources are unavailable or still loading.' : 'No blockers recorded by the loaded sources.')
