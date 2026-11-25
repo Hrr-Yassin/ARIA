@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     KALI_AGENT_TOKEN: str = Field(min_length=32, repr=False)
 
     BROWSER_MAPPING_ENABLED: bool = False
+    # Renders captured pages in a no-network sandbox during web mapping. Owner opt-in.
+    BROWSER_DISCOVERY_ENABLED: bool = False
     HTTP_REPLAY_KEY: str = Field(default="", repr=False)
     BURP_COMMUNITY_ENABLED: bool = False
     BURP_CONNECTOR_USER_ID: str = ""
