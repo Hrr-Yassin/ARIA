@@ -37,11 +37,74 @@ class ContentControl(Strict):
     owner_capture_id: Reference
     outsider_capture_id: Reference
     negative_capture_id: Reference
-    private_json_key: Reference
+    # Legacy method: a human-named top-level JSON string. Without it the differential analysis
+    # decides, which also needs the outsider's own-object control and accepts only strong evidence.
+    private_json_key: Reference | None = None
+    requester_control_capture_id: Reference | None = None
+    anonymous_capture_id: Reference | None = None
+
+    @model_validator(mode='after')
+    def one_method(self):
+        if self.private_json_key is not None:
+            if self.requester_control_capture_id is not None or self.anonymous_capture_id is not None:
+                raise ValueError('Extra controls belong to the differential method, not a named JSON key')
+        elif self.requester_control_capture_id is None:
+            raise ValueError('The differential method needs the outsider\'s own-object control')
+        return self
+
+    def capture_ids(self) -> tuple[str, ...]:
+        return tuple(ref for ref in (self.owner_capture_id, self.outsider_capture_id, self.negative_capture_id,
+                                     self.requester_control_capture_id, self.anonymous_capture_id) if ref)
+
+
+def custody(captures: dict, ledger: dict, pairs) -> None:
+    """Every selected capture must be the cataloged evidence the validation names for it."""
+    for capture_id, refs in pairs:
+        capture = captures[capture_id]
+        if not any(ledger['evidence'][ref]['source_kind'] == 'chat' and
+                   ledger['evidence'][ref]['source_id'] == capture['evidence_id'] for ref in refs):
+            raise HTTPException(422, 'Selected capture must match its cataloged control evidence')
+
+
+def selected_state(mapped: dict, capture_ids) -> dict:
+    return {'captures': {key: mapped['captures'][key] for key in capture_ids},
+            'objects': mapped['objects'], 'permissions': mapped['permissions'],
+            'identities': {key: {field: value.get(field) for field in
+                ('active', 'researcher_controlled', 'expires_at')} for key, value in mapped['identities'].items()}}
+
+
+def verify_differential(mapped: dict, control: ContentControl, validation: dict, ledger: dict) -> dict:
+    """Original-content control for any response format: strong differential evidence, nothing named by hand."""
+    from config.settings import settings
+    from memory.application_map import AuthorizationReview, authorization_review
+    extras = {'negative_capture_id': control.negative_capture_id,
+              'requester_control_capture_id': control.requester_control_capture_id}
+    if control.anonymous_capture_id is not None:
+        extras['anonymous_capture_id'] = control.anonymous_capture_id
+    analysis = authorization_review(mapped, AuthorizationReview(
+        object_id=control.object_id, owner_capture_id=control.owner_capture_id,
+        other_capture_id=control.outsider_capture_id, operation='read', **extras),
+        digest_key=settings.SECRET_KEY.encode())['analysis']
+    if analysis['classification'] != 'violation_candidate' or analysis['evidence_strength'] != 'strong':
+        raise HTTPException(409, 'Private content must match only in the positive observation')
+    pairs = [(control.owner_capture_id, validation['ownership_references']),
+             (control.outsider_capture_id, validation['evidence_references']),
+             (control.negative_capture_id, validation['negative_control_references']),
+             (control.requester_control_capture_id, validation['negative_control_references'])]
+    if control.anonymous_capture_id is not None:
+        pairs.append((control.anonymous_capture_id, validation['negative_control_references']))
+    custody(mapped['captures'], ledger, pairs)
+    return {'input_digest': digest(selected_state(mapped, control.capture_ids())), 'private_content_match': True,
+            'negative_content_match': False, 'owner_content_sha256': analysis['leak_digest'],
+            'method': 'differential', 'evidence_strength': analysis['evidence_strength'],
+            'leaked_count': analysis['leaked_count'],
+            'leaked_kinds': sorted({item['kind'] for item in analysis['leaked']})}
 
 
 def verify_content(mapped: dict, control: ContentControl, validation: dict, ledger: dict) -> dict:
     """Recheck original private content and a denied/missing-content control."""
+    if control.private_json_key is None:
+        return verify_differential(mapped, control, validation, ledger)
     from memory.application_map import ExposureReview, exposure_review
     def inspect(capture_id):
         return exposure_review(mapped, ExposureReview(capture_id=capture_id,
@@ -57,20 +120,13 @@ def verify_content(mapped: dict, control: ContentControl, validation: dict, ledg
     outsider, denied = captures[control.outsider_capture_id], captures[control.negative_capture_id]
     if outsider['identity_id'] != denied['identity_id']:
         raise HTTPException(409, 'Negative control must use the same outsider identity')
-    for capture_id, refs in ((control.owner_capture_id, validation['ownership_references']),
+    custody(captures, ledger, ((control.owner_capture_id, validation['ownership_references']),
             (control.outsider_capture_id, validation['evidence_references']),
-            (control.negative_capture_id, validation['negative_control_references'])):
-        capture = captures[capture_id]
-        if not any(ledger['evidence'][ref]['source_kind'] == 'chat' and
-                   ledger['evidence'][ref]['source_id'] == capture['evidence_id'] for ref in refs):
-            raise HTTPException(422, 'Selected capture must match its cataloged control evidence')
+            (control.negative_capture_id, validation['negative_control_references'])))
     # Hash private input; retain no original response, credential or marker in the ledger.
-    selected = {'captures': {key: captures[key] for key in
-                (control.owner_capture_id, control.outsider_capture_id, control.negative_capture_id)},
-                'objects': mapped['objects'], 'permissions': mapped['permissions'],
-                'identities': {key: {field: value.get(field) for field in
-                    ('active', 'researcher_controlled', 'expires_at')} for key, value in mapped['identities'].items()}}
-    return {'input_digest': digest(selected), 'private_content_match': True,
+    return {'input_digest': digest(selected_state(mapped, (control.owner_capture_id, control.outsider_capture_id,
+                                                            control.negative_capture_id))),
+            'private_content_match': True,
             'negative_content_match': False, 'owner_content_sha256': positive['owner_content_sha256']}
 
 
@@ -350,7 +406,7 @@ class VerificationStore:
                         if not run.get('content_control'):
                             continue
                         control = ContentControl(**run['content_control'])
-                        for cid in (control.owner_capture_id, control.outsider_capture_id, control.negative_capture_id):
+                        for cid in control.capture_ids():
                             capture = mapped['captures'].get(cid, {})
                             if not capture.get('original'):
                                 raise HTTPException(410, 'Original control evidence unavailable')

@@ -1,5 +1,6 @@
 """Independent saved-evidence controls, durable review and isolation; no traffic."""
 import copy
+import json
 from contextlib import ExitStack
 from types import SimpleNamespace
 import uuid
@@ -333,3 +334,132 @@ class FindingVerification(OfflineCase):
         self.mapped['permissions']['p']['expected'] = 'allow'
         with self.assertRaises(HTTPException):
             verify_content(self.mapped, control, run, state)
+
+    # ---- differential content control: any response format, no hand-named key ----
+
+    INVOICE = ('<h1>Invoice 1001</h1><p>Bill to: Alice Martin (alice.martin@example.test)</p>'
+               '<p>14 Birch Lane, Springfield</p>')
+    BOB = '<h1>Invoice 2002</h1><p>Bill to: Bob Keller (bob.keller@example.test)</p><p>9 Quarry Road, Shelbyville</p>'
+
+    def page_capture(self, identity, evidence, route, body, status=200):
+        from tests.test_authorization_review import encoded
+        raw = ('<html><body><main>%s</main><i class="nonce">%s</i></body></html>' % (body, evidence)).encode()
+        response = (f'HTTP/1.1 {status} X\r\nContent-Type: text/html\r\nContent-Length: {len(raw)}\r\n\r\n'
+                    ).encode() + raw
+        request = f'GET {route} HTTP/1.1\r\nHost: lab.test\r\n\r\n'.encode()
+        return {'identity_id': identity, 'evidence_id': evidence, 'method': 'GET', 'origin': 'https://lab.test',
+                'route': route, 'expired': False,
+                'original': {'url': f'https://lab.test{route}', 'request_b64': encoded(request),
+                             'response_b64': encoded(response)}}
+
+    async def differential_setup(self, leak=None):
+        await self.seed()
+        for ref in ('r1', 'r2'):
+            self.events.append({'collection': 'evidence', 'entity_id': ref, 'sequence': len(self.events) + 1,
+                'id': str(uuid.uuid4()), 'data': {'id': ref, 'hashes': {'content_sha256': digest({'ref': ref})},
+                                                   'source_kind': 'chat', 'source_id': ref}})
+        leak = leak or self.INVOICE
+        gone = '<h1>Not found</h1><p>No such invoice.</p>'
+        captures = self.mapped['captures']
+        captures.clear()
+        captures.update({
+            'c1': self.page_capture('a', 'owner', '/item', leak),
+            'c2': self.page_capture('b', 'p1', '/item', leak), 'n1': self.page_capture('b', 'n1', '/gone', gone, 404),
+            'r1': self.page_capture('b', 'r1', '/mine', self.BOB),
+            'p2': self.page_capture('b', 'p2', '/item', leak), 'n2': self.page_capture('b', 'n2', '/gone2', gone, 404),
+            'r2': self.page_capture('b', 'r2', '/mine2', self.BOB)})
+        self.mapped['identities'].update({'anon': {'active': True, 'researcher_controlled': True, 'credentials': {}}})
+        control = ContentControl(object_id='o', owner_capture_id='c1', outsider_capture_id='c2',
+                                 negative_capture_id='n1', requester_control_capture_id='r1')
+        return control, materialize(self.events)
+
+    def differential_run(self, control, positive='p1', negative='n1', control_ref='r1', **kwargs):
+        return validation(positive, negative, content_control=control,
+                          negative_control_references=[negative, control_ref], **kwargs).model_dump()
+
+    async def test_differential_control_verifies_a_non_json_leak_without_a_named_key(self):
+        control, state = await self.differential_setup()
+        run = self.differential_run(control)
+        verified = verify_content(self.mapped, control, run, state)
+        self.assertEqual((verified['method'], verified['evidence_strength'], verified['private_content_match'],
+                          verified['negative_content_match']), ('differential', 'strong', True, False))
+        self.assertRegex(verified['owner_content_sha256'], r'^[0-9a-f]{64}$')
+        self.assertEqual(verified, verify_content(self.mapped, control, run, state))
+        for private in ('alice.martin', 'Birch Lane', 'Invoice 1001'):
+            self.assertNotIn(private, json.dumps(verified))
+
+    async def test_differential_control_rejects_weak_expected_public_or_unlinked_evidence(self):
+        control, state = await self.differential_setup()
+        run = self.differential_run(control)
+        with self.assertRaises(ValidationError):
+            ContentControl(object_id='o', owner_capture_id='c1', outsider_capture_id='c2', negative_capture_id='n1')
+        with self.assertRaises(ValidationError):
+            control.model_copy(update={'private_json_key': 'secret'}).model_validate(
+                {**control.model_dump(), 'private_json_key': 'secret'})
+        cases = {
+            'refused outsider': lambda: self.mapped['captures'].update(
+                c2=self.page_capture('b', 'p1', '/item', 'Access denied', 403)),
+            'expected allow': lambda: self.mapped['permissions']['p'].update(expected='allow'),
+            'negative holds the owner data': lambda: self.mapped['captures'].update(
+                n1=self.page_capture('b', 'n1', '/gone', self.INVOICE)),
+            'own-object control holds the owner data': lambda: self.mapped['captures'].update(
+                r1=self.page_capture('b', 'r1', '/mine', self.INVOICE)),
+            'only name and address leak': lambda: self.mapped['captures'].update(
+                c1=self.page_capture('a', 'owner', '/item', 'Alice Martin 14 Birch Lane, Springfield'),
+                c2=self.page_capture('b', 'p1', '/item', 'Alice Martin 14 Birch Lane, Springfield')),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                snapshot = copy.deepcopy(self.mapped)
+                mutate()
+                with self.assertRaises(HTTPException) as error:
+                    verify_content(self.mapped, control, run, state)
+                self.assertEqual(error.exception.status_code, 409)
+                self.mapped.clear()
+                self.mapped.update(snapshot)
+        public = control.model_copy(update={'anonymous_capture_id': 'a1'})
+        self.mapped['captures']['a1'] = self.page_capture('anon', 'a1', '/item', self.INVOICE)
+        with self.assertRaises(HTTPException) as error:
+            verify_content(self.mapped, public, self.differential_run(public), state)
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            verify_content(self.mapped, control, validation('p1', 'n1', content_control=control).model_dump(), state)
+        self.assertEqual(error.exception.status_code, 422)
+
+    async def test_differential_path_reaches_reportable_and_is_reverified_at_report_time(self):
+        control, _ = await self.differential_setup()
+        finding = (await self.verification.create('engagement', 'owner', self.body))['data']
+        finding = await self.step(finding, 'hypothesis')
+        finding = await self.step(finding, 'tested', validation=validation(
+            content_control=control, negative_control_references=['n1', 'r1']))
+        again = control.model_copy(update={'outsider_capture_id': 'p2', 'negative_capture_id': 'n2',
+                                           'requester_control_capture_id': 'r2'})
+        finding = await self.step(finding, 'reproduced', validation=validation(
+            'p2', 'n2', content_control=again, negative_control_references=['n2', 'r2']))
+        finding = await self.step(finding, 'reviewed', human_signoff=True)
+        finding = await self.step(finding, 'reportable', human_signoff=True)
+        self.assertEqual(finding['test']['content_verification']['method'], 'differential')
+        from orchestrator.research_verifier import inspect_finding
+        from memory.professional_reports import assert_verified
+        state = materialize(self.events)
+        verified = await inspect_finding(self.db, 'engagement', 'owner', finding['id'], state, self.session.scope)
+        self.assertTrue(verified['confirmed'])
+        assert_verified(finding, state, self.session.scope, self.mapped)
+        self.mapped['captures']['c2'] = self.page_capture('b', 'p1', '/item', 'Access denied', 403)
+        with self.assertRaises(HTTPException):
+            assert_verified(finding, state, self.session.scope, self.mapped)
+        changed = await inspect_finding(self.db, 'engagement', 'owner', finding['id'], state, self.session.scope)
+        self.assertFalse(changed['confirmed'])
+
+    async def test_every_differential_control_capture_is_scope_checked(self):
+        control, _ = await self.differential_setup()
+        finding = (await self.verification.create('engagement', 'owner', self.body))['data']
+        finding = await self.step(finding, 'hypothesis')
+        from tests.test_authorization_review import encoded
+        outside = self.mapped['captures']['r1']['original']
+        outside['url'] = 'https://out-of-scope.test/mine'
+        outside['request_b64'] = encoded(b'GET /mine HTTP/1.1\r\nHost: out-of-scope.test\r\n\r\n')
+        with self.assertRaises(HTTPException) as error:
+            await self.step(finding, 'tested', validation=validation(
+                content_control=control, negative_control_references=['n1', 'r1']))
+        self.assertEqual(error.exception.status_code, 409)

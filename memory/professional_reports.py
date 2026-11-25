@@ -193,7 +193,7 @@ def assert_verified(finding: dict, state: dict, scope: dict, mapped: dict) -> No
             control = ContentControl(**run['content_control'])
             if verify_content(mapped, control, run, state) != run['content_verification']:
                 raise HTTPException(409, 'Finding control evidence changed; revalidate before reporting')
-            for cid in (control.owner_capture_id, control.outsider_capture_id, control.negative_capture_id):
+            for cid in control.capture_ids():
                 capture_metadata(mapped['captures'][cid]['original'], scope)
     except (KeyError, ValueError, TypeError, PolicyError):
         raise HTTPException(409, 'Finding original content or scope is unavailable') from None

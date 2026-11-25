@@ -20,6 +20,7 @@ from pydantic import Field, SecretStr, model_validator
 
 from sqlalchemy import select
 from memory.database_models import ChatLog, DecisionLog, PentestSession, WebAction, async_session
+from memory.http_differential import Capture, analyze as differential_analysis
 from memory.program_policy import owned_engagement
 from memory.team_tasks import Strict
 from orchestrator.execution_policy import validate_command
@@ -139,9 +140,42 @@ class AuthorizationReview(Strict):
     owner_capture_id: Ref
     other_capture_id: Ref
     operation: Text
+    # Optional controls that let the analysis separate leaks from public, shared and own data.
+    anonymous_capture_id: Ref | None = None
+    negative_capture_id: Ref | None = None
+    requester_control_capture_id: Ref | None = None
 
 
-def authorization_review(state: dict, body: AuthorizationReview) -> dict:
+def control_capture(state: dict, ref: str, role: str, left: dict, owner_id: str, other_id: str):
+    """Resolve an optional control with the custody checks the primary captures receive."""
+    require(state, 'captures', [ref])
+    capture = state['captures'][ref]
+    identity = state['identities'].get(capture['identity_id'], {})
+    if not identity.get('active') or identity.get('researcher_controlled') is not True:
+        raise HTTPException(409, f'The {role} capture needs an active controlled identity')
+    if capture.get('expired'):
+        raise HTTPException(410, 'Original capture expired or was revoked')
+    if capture['method'] != left['method'] or capture['origin'] != left['origin']:
+        raise HTTPException(409, f'The {role} capture must use the same method and origin')
+    try:
+        url = capture['original']['url']
+        request = base64.b64decode(capture['original']['request_b64'], validate=True)
+        raw = base64.b64decode(capture['original']['response_b64'], validate=True)
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(409, f'The {role} capture is unavailable') from None
+    if urlsplit(url).query or request.partition(b'\r\n\r\n')[2] or capture['method'] not in {'GET', 'HEAD'}:
+        raise HTTPException(409, f'The {role} capture must be a bodyless GET or HEAD without a query')
+    same_route = capture['route'] == left['route']
+    if role == 'anonymous':
+        if capture['identity_id'] in (owner_id, other_id) or identity.get('credentials') or not same_route:
+            raise HTTPException(409, 'The anonymous capture must be the same resource from a credential-free '
+                                     'controlled identity')
+    elif capture['identity_id'] != other_id or same_route:
+        raise HTTPException(409, f'The {role} capture must be a different resource requested by the other identity')
+    return Capture(raw, url), capture['evidence_id']
+
+
+def authorization_review(state: dict, body: AuthorizationReview, digest_key: bytes | None = None) -> dict:
     """Compare selected observations; recorded ownership and permissions are assertions."""
     require(state, 'objects', [body.object_id])
     require(state, 'captures', [body.owner_capture_id, body.other_capture_id])
@@ -176,10 +210,24 @@ def authorization_review(state: dict, body: AuthorizationReview) -> dict:
         comparison = compare_responses(*raw, [])
     except (ValueError, KeyError, TypeError):
         raise HTTPException(409, 'Original responses are unavailable') from None
+    controls, control_evidence = {}, {}
+    for ref, role, name in ((body.anonymous_capture_id, 'anonymous', 'anonymous'),
+                            (body.negative_capture_id, 'negative', 'negative'),
+                            (body.requester_control_capture_id, 'requester_control', 'control')):
+        if ref is not None:
+            controls[name], control_evidence[role] = control_capture(
+                state, ref, 'requester control' if role == 'requester_control' else role, left, owner_id, other_id)
+    try:
+        analysis = differential_analysis(permissions[-1]['expected'], Capture(raw[0], urls[0]),
+                                         Capture(raw[1], urls[1]), method=left['method'],
+                                         digest_key=digest_key, **controls)
+    except ValueError:
+        raise HTTPException(409, 'Original observations could not be analyzed') from None
+    analysis['control_evidence_ids'] = control_evidence
     return {'object_id': body.object_id, 'capture_ids': [body.owner_capture_id, body.other_capture_id],
             'evidence_ids': [left['evidence_id'], right['evidence_id']],
             'expected_permission': permissions[-1]['expected'], 'permission_id': permissions[-1]['id'],
-            'comparison': comparison, 'status': 'observation',
+            'comparison': comparison, 'analysis': redact(analysis), 'status': 'observation',
             'limitations': ['Ownership and permission are human assertions; inspect meaningful content and public or shared access before drawing a conclusion.',
                             'Response equality and HTTP status do not establish authorization or confirm a finding.']}
 

@@ -23,8 +23,7 @@ async def inspect_finding(db, sid: str, owner: str, finding_id: str | None,
         for key in ('test','reproduction'):
             run = finding[key]
             control = ContentControl.model_validate(run['content_control'])
-            ids = [control.owner_capture_id, control.outsider_capture_id, control.negative_capture_id]
-            for cid in ids:
+            for cid in control.capture_ids():
                 capture = mapped['captures'][cid]
                 capture_metadata(capture['original'], scope)
             checked = verify_content(mapped, control, run, state)
