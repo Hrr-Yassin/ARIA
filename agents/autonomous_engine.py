@@ -102,6 +102,10 @@ def review_schema(allowed: set[str], follow_ups: dict, prior_ids: list[str]) -> 
     return result
 
 
+class ReceiptsUnavailable(RuntimeError):
+    """Stored receipts cannot be read right now; nothing is in flight, so the run may resume later."""
+
+
 class InvestigationReviewError(ValueError):
     """A receipt-bound review failed closed; messages never contain model data."""
 
@@ -1083,7 +1087,12 @@ class AutonomousEngine:
                         state.run_state, state.reason_code = "blocked", "scope_changed"
                         state.reason = "Engagement scope changed; mapping stopped and collected evidence was retained."
                         break
-                    await self._sync_frontier(state, context["scope"])
+                    try:
+                        await self._sync_frontier(state, context["scope"])
+                    except ReceiptsUnavailable:
+                        state.run_state, state.reason_code = "blocked", "run_interrupted"
+                        state.reason = "Worker receipts are temporarily unavailable; the checkpoint remains resumable."
+                        break
                 # 1) Check if goal achieved
                 achieved, reason = await self._check_goal_achieved(state)
                 if achieved and state.successful_steps:
@@ -1566,7 +1575,10 @@ class AutonomousEngine:
         job = await worker_jobs.store.get(job_id)
         if not job or job.get("session_id") != state.session_id:
             raise HTTPException(409, "Mapping evidence belongs to another engagement")
-        snapshot = await worker_jobs.client.status(job)
+        try:
+            snapshot = await worker_jobs.client.status(job)
+        except httpx.TransportError as exc:
+            raise ReceiptsUnavailable(type(exc).__name__) from None
         await worker_jobs.verify_receipt(state.user_id, state.session_id, job_id,
             snapshot["stdout"], snapshot["stderr"], snapshot["exit_code"])
         target = next((item for item in shlex.split(command) if "://" in item), "")
@@ -1615,6 +1627,10 @@ class AutonomousEngine:
                 continue
             try:
                 _, stdout = await self._mapping_receipt(state, job_id, proposal.command)
+            except ReceiptsUnavailable:
+                # An outage is not a missing receipt: continuing would request every page again.
+                state.frontier = None
+                raise
             except Exception as exc:  # noqa: BLE001 - optional evidence.
                 log.info("prior mapping receipt skipped", session=state.session_id, error=type(exc).__name__)
                 continue

@@ -92,6 +92,8 @@ MUTATIONS += [
     ('candidate identity', RESEARCH, "identity = f'{sid}:{scope_digest}:{item[\"category\"]}:{item[\"endpoint\"]}'", "identity = f'{sid}:{item[\"category\"]}:{item[\"endpoint\"]}'"),
 ]
 MUTATIONS += [
+    ('an outage is resumable', ENGINE, 'except httpx.TransportError as exc:\n            raise ReceiptsUnavailable(type(exc).__name__) from None', 'except httpx.TransportError:\n            raise'),
+    ('an outage is not missing history', ENGINE, 'except ReceiptsUnavailable:\n                # An outage is not a missing receipt: continuing would request every page again.\n                state.frontier = None\n                raise\n', 'except ReceiptsUnavailable:\n                continue\n'),
     # Reintroduces the quadratic scan that a crafted 100 KB script turned into a 20 second stall.
     ('linear script extraction', FRONTIER, 'position = bisect_right(starts, match.start()) - 1  # spans are ordered and disjoint\n        if position >= 0 and match.start() < ends[position]:', 'if any(a <= match.start() < b for a, b in zip(starts, ends)):'),
     ('linear link header', FRONTIER, "re.findall(r'<([^<>\\s]{1,2000})>', value)", "re.findall(r'<([^>]+)>', value)"),

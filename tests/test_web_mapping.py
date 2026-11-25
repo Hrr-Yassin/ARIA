@@ -6,6 +6,7 @@ import json
 import time
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi import HTTPException
 
 from agents import autonomous_engine as ae
@@ -48,7 +49,7 @@ class Lab:
         self.site, self.sent, self.jobs, self.knowledge = dict(site), [], {}, {}
         self.scope = scope or {'targets': [HOST], 'ports': [8080]}
         self.auth, self.backend = AuthStore(), MemoryRunBackend()
-        self.before = None
+        self.before, self.outage = None, False
         self.clock = time.time()
 
     async def get(self, job_id):
@@ -58,6 +59,8 @@ class Lab:
         return [dict(job) for job in self.jobs.values()]
 
     async def status(self, job):
+        if self.outage:
+            raise httpx.ConnectError('worker is down')
         if job['job_id'] not in self.jobs or self.jobs[job['job_id']].get('expired'):
             raise RuntimeError('worker no longer holds this output')
         return dict(self.jobs[job['job_id']]['snapshot'])
@@ -413,6 +416,34 @@ class RecoveryTests(MappingCase):
                 status = await self.finish(engine) if result['status'] == 'restored' else result
                 self.assertNotEqual(status.get('run_state'), 'completed')
                 self.assertEqual(lab.sent, sent)
+
+    async def test_a_worker_outage_while_reading_receipts_is_resumable(self):
+        with self.lab(SITE) as lab:
+            async def fail(url):
+                lab.outage = url.endswith('/a')
+            lab.before = fail
+            engine = await self.start()
+            status = await self.finish(engine)
+            sent = list(lab.sent)
+            self.assertEqual((status['run_state'], status['reason_code'], sent[-1]), ('blocked', 'run_interrupted', '/a'))
+            self.assertIn(status['reason_code'], ae.RESTORABLE_BLOCKED_REASONS)
+            lab.outage, lab.before = False, None
+            engine = ae.AutonomousEngine()
+            self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
+            status = await self.finish(engine)
+        self.assertEqual(status['run_state'], 'completed')
+        self.assertEqual(len(lab.sent), len(set(lab.sent)))
+
+    async def test_an_outage_at_the_start_of_a_new_run_repeats_nothing(self):
+        with self.lab(SITE) as lab:
+            await self.map()
+            sent = list(lab.sent)
+            lab.outage = True
+            blocked = await self.map()
+            self.assertEqual((blocked['run_state'], blocked['reason_code']), ('blocked', 'run_interrupted'))
+            lab.outage = False
+            status = await self.map()
+        self.assertEqual((lab.sent, status['run_state']), (sent, 'completed'))
 
     async def test_checkpoints_without_the_new_field_load_and_malformed_ones_do_not(self):
         with self.lab({**SITE, '/b': 28}) as lab:
