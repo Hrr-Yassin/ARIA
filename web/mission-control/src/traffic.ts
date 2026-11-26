@@ -1,7 +1,11 @@
 import { ApiError, number, object, request, rows, strings, text, type Json } from './api'
 import { button, date, el, empty, fields, labelControl, link, recordButton, select } from './dom'
 import { recordFields, sourceCard, type Detail } from './panels'
+import { summarizeResponseHeaders } from './response-headers'
 import type { MissionStore } from './store'
+
+const maxHarBytes = 1024 * 1024
+const maxHarEntries = 100
 
 const sources = new Map<string, string>([
   ['burp_community_selected_history', 'Selected Burp history import'],
@@ -51,15 +55,78 @@ function harImport(store: MissionStore, detail: Detail) {
   message.setAttribute('role', 'status')
   const submit = button('Save archive', () => { void save() }, 'button primary')
   submit.disabled = true
+  const inspection = el('p', 'subtle')
+  inspection.setAttribute('role', 'status')
+  const inspectionResults = el('div', 'stack')
+  const inspect = button('Inspect locally', () => { void inspectFile() }, 'button')
+  inspect.disabled = true
+  async function inspectFile() {
+    const file = input.files?.[0]
+    if (!file || inspect.disabled || signal.aborted) return
+    inspectionResults.replaceChildren()
+    if (file.size > maxHarBytes) {
+      inspection.textContent = 'Choose an archive of 1 MiB or less.'
+      return
+    }
+    inspect.disabled = true
+    inspection.textContent = 'Inspecting archive…'
+    try {
+      const bytes = await file.arrayBuffer()
+      const archive: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+      if (!isCurrent()) return
+      const log = object(object(archive)?.log)
+      const entries = log?.entries
+      if (log?.version !== '1.2' || !Array.isArray(entries) || !entries.length) {
+        inspection.textContent = 'Choose a HAR 1.2 archive with at least one exchange.'
+        return
+      }
+      if (entries.length > maxHarEntries) {
+        inspection.textContent = 'Choose an archive with 100 exchanges or fewer.'
+        return
+      }
+      const counts = [0, 0, 0, 0, 0, 0]
+      for (const entry of entries) {
+        const status = object(object(entry)?.response)?.status
+        const group = typeof status === 'number' && Number.isInteger(status) && status >= 100 && status < 600
+          ? Math.floor(status / 100) : 0
+        counts[group]++
+      }
+      const hash = await globalThis.crypto?.subtle?.digest('SHA-256', bytes)
+      if (!isCurrent()) return
+      const digest = hash ? Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('') : null
+      const groups = counts.flatMap((count, index) => count ? [(index ? index + 'xx' : 'Unknown') + ' (' + count + ')'] : [])
+      inspection.textContent = ['Exchanges (' + entries.length + ')', ...groups].join(' · ')
+      const headers = summarizeResponseHeaders(entries)
+      inspectionResults.append(
+        fields([['SHA-256', digest ?? 'Unavailable in this browser context']]),
+        el('h3', '', 'Recorded security headers'),
+        headers.recordedResponses
+          ? fields(headers.counts.map(({ name, count }) => [name, count + ' of ' + headers.recordedResponses]))
+          : empty('No HTTP responses with header lists were recorded.'),
+      )
+    } catch {
+      if (isCurrent()) inspection.textContent = 'Could not read this file as a UTF-8 HAR archive.'
+    } finally {
+      if (isCurrent()) inspect.disabled = false
+    }
+
+    function isCurrent() {
+      return input.isConnected && !signal.aborted && input.files?.[0] === file
+    }
+  }
   const form = el('div', 'stack', el('p', 'subtle', 'HAR 1.2, up to 1 MiB and 100 exchanges. Select a sanitized archive. Body previews require reviewed text.'),
-    labelControl('HAR file', input), option, submit, message)
-  input.addEventListener('change', () => { submit.disabled = !input.files?.length })
+    labelControl('HAR file', input), inspect, inspection, inspectionResults, option, submit, message)
+  input.addEventListener('change', () => {
+    inspect.disabled = submit.disabled = !input.files?.length
+    inspection.textContent = message.textContent = ''
+    inspectionResults.replaceChildren()
+  })
   detail('Import sanitized HAR', [form])
 
   async function save() {
     const archive = input.files?.[0]
     if (!archive || submit.disabled || signal.aborted || !form.isConnected) return
-    if (archive.size > 1024 * 1024) {
+    if (archive.size > maxHarBytes) {
       message.textContent = 'Choose an archive of 1 MiB or less.'
       return
     }

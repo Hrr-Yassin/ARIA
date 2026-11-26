@@ -46,6 +46,17 @@ function sourceReviewFields(receipt: Json): HTMLElement[] {
   return [el('h3', '', 'Saved source review'), fields(items)]
 }
 
+function receiptProvenance(receipt: Json): HTMLElement[] {
+  const attestation = object(receipt.attestation)
+  if (!attestation) return []
+  return [el('h3', '', 'Receipt provenance'), fields([
+    ['Image ID', text(attestation.image_id, 'Unknown')],
+    ['Request SHA-256', text(attestation.request_sha256, 'Unknown')],
+    ['Adapter contract SHA-256', text(attestation.registry_sha256, 'Unknown')],
+    ['Stderr SHA-256', text(receipt.stderr_sha256, 'Not recorded')],
+  ])]
+}
+
 function savedCaptureLink(store: MissionStore, detail: Detail, evidence: Json): HTMLElement[] {
   const id = text(evidence.source_id)
   const sid = store.sid
@@ -597,7 +608,7 @@ export function operations(store: MissionStore, detail: Detail) {
       ['Cancellation requested', row.cancel_requested === true ? 'Yes' : 'No'],
       ['Exit code', typeof row.exit_code === 'number' ? String(row.exit_code) : 'Not recorded'],
       ...(advanced ? [['Output SHA-256', text(row.output_sha256, 'Not recorded')] as [string, string]] : [])]),
-    ...sourceReviewFields(row)])
+    ...sourceReviewFields(row), ...(advanced ? receiptProvenance(row) : [])])
   const command = (row: Json) => detail('Recorded command', [recordFields(row,
     ['tool', 'state', 'duration_ms', 'agent', ...(advanced ? ['id'] : [])]),
     fields([['Recorded', date(row.timestamp)], ['Sanitized output', row.http_status ? 'HTTP status ' + String(row.http_status) : 'No public output recorded']])])
@@ -1444,7 +1455,8 @@ export function infrastructure(store: MissionStore, detail: Detail, lazy: Lazy) 
         'Cataloging requires a terminal receipt with valid output digests.')))
     }
     detail('Worker receipt', [recordFields(receipt, ['id', 'state', 'created_at', 'capability',
-      'attested_declared_version', 'exit_code', 'output_sha256']), ...sourceReviewFields(receipt), ...controls])
+      'attested_declared_version', 'exit_code', 'output_sha256']), ...receiptProvenance(receipt),
+      ...sourceReviewFields(receipt), ...controls])
   }
   const components = [
     ['FastAPI', service?.status === 'ok' ? 'operational' : healthSlot.state === 'stale' ? 'stale' : 'unknown', text(service?.version, 'Version unknown')],
@@ -1503,10 +1515,12 @@ export function infrastructure(store: MissionStore, detail: Detail, lazy: Lazy) 
         ...rows(value.typed_adapters).map(row => {
           const state = online ? row.worker_available === true ? 'advertised' : 'not advertised' : 'unknown'
           const version = text(row.declared_version)
+          const imageStatus = online ? text(row.image_status, 'not_measured') : 'unknown'
           const blocked = engagementBlocked || blockedCapabilities.has(text(row.capability))
           const incompatible = state === 'advertised' && contract === 'mismatch'
           return recordButton(text(row.tool), [
             version ? 'Declared version ' + version : 'Version unknown',
+            ...(state === 'advertised' ? ['Pinned image ' + human(imageStatus)] : []),
             ...(blocked || incompatible ? ['Worker advertisement ' + human(state)] : []),
             ...(blocked && incompatible ? ['Adapter contract mismatch'] : [])
           ].join(' · '), blocked ? 'blocked' : incompatible ? 'incompatible' : state,
@@ -1514,7 +1528,7 @@ export function infrastructure(store: MissionStore, detail: Detail, lazy: Lazy) 
               ['Adapter contract', human(contract)], ['Fedora contract digest', text(value.typed_registry_sha256, 'Unknown')],
               ['Kali contract digest', online ? text(probe?.typed_registry_sha256, 'Unknown') : 'Unknown'],
               ['Documented', 'Typed adapter contract'], ['Registered', row.implemented === true ? 'Typed adapter' : 'Unknown'],
-              ['Installed', 'Unknown'], ['Adapter tested', 'Consult the checked-in adapter regression suite'],
+              ['Pinned image', human(imageStatus)], ['Adapter tested', 'Consult the checked-in adapter regression suite'],
               ['Environment', 'Isolated Kali worker'], ['Result interpretation evaluated', 'No evaluation loaded'],
               ['Declared version', version || 'Unknown'], ['Image pin', text(row.image_id, 'Unknown')],
               ['Timeout', number(row.timeout_seconds) === null ? 'Unknown' : count(row.timeout_seconds) + ' s'],

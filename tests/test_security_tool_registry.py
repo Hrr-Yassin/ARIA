@@ -393,14 +393,21 @@ class RegistryAPITests(OfflineCase):
             self.assertTrue(rows['httpx']['worker_available'])
             self.assertEqual(rows['httpx']['declared_version'], '1.7.1')
             self.assertEqual(rows['httpx']['image_id'], image)
+            self.assertEqual(rows['httpx']['image_status'], 'not_measured')
             self.assertFalse(rows['httpx']['runtime_validated'])
             self.assertIsNone(rows['nmap']['declared_version'])
+            advertised['typed_image_inventory'] = {'status': 'checked', 'images': {capability: False}}
+            response = await self.client.get("/api/tool-registry")
+            rows = {row['tool']: row for row in response.json()['typed_adapters']}
+            self.assertEqual(rows['httpx']['image_status'], 'missing')
+            self.assertEqual(rows['nmap']['image_status'], 'not_measured')
             pin['declared_version'] = 'private/invalid/location'
             pin['image_id'] = '/private/pin'
             response = await self.client.get("/api/tool-registry")
             rows = {row['tool']: row for row in response.json()['typed_adapters']}
             self.assertIsNone(rows['httpx']['declared_version'])
             self.assertIsNone(rows['httpx']['image_id'])
+            self.assertEqual(rows['httpx']['image_status'], 'unavailable')
             self.assertNotIn('/private/', response.text)
 
     async def test_worker_contract_comparison_preserves_advertised_state(self):

@@ -479,15 +479,23 @@ class SavedSourceReview(Strict):
     dynamic_python_evaluation_matches: int | None = Field(default=None, ge=0, le=128)
 
 
+class ReceiptAttestation(Strict):
+    request_sha256: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+    registry_sha256: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+    image_id: Annotated[str, Field(pattern=r'^sha256:[a-f0-9]{64}$')]
+
+
 class Receipt(Strict):
     id: RecordID
     state: str
     created_at: datetime | None = None
     output_sha256: str | None = None
+    stderr_sha256: str | None = None
     exit_code: int | None = None
     cancel_requested: bool = False
     capability: RecordID | None = None
     attested_declared_version: str | None = None
+    attestation: ReceiptAttestation | None = None
     catalog_eligible: bool = False
     catalog_issue: str | None = None
     source_review: SavedSourceReview | None = None
@@ -565,7 +573,7 @@ async def web_replay_summary(sid: str, owner: str) -> dict[str, int]:
 
 
 async def recent_worker_receipts(sid: str, owner: str, limit: int) -> list[Receipt]:
-    from memory.worker_jobs import attested_declared_version, catalogable_receipt_hashes, saved_source_review
+    from memory.worker_jobs import bound_adapter_attestation, catalogable_receipt_hashes, saved_source_review
 
     query = select(DecisionLog.created_at, DecisionLog.metadata_).where(DecisionLog.session_id == sid,
         DecisionLog.user_id == owner, DecisionLog.decision_type == 'worker_job').order_by(
@@ -585,12 +593,17 @@ async def recent_worker_receipts(sid: str, owner: str, limit: int) -> list[Recei
         except ValueError as error:
             eligible = False
             issue = str(error)
+        stderr = record.get('stderr_hash')
+        attestation = bound_adapter_attestation(record) if eligible and capability else None
         receipts.append(Receipt(id=record['job_id'], state=state if state in STATES else 'unknown',
             created_at=as_utc(created) if created else None,
             output_sha256=digest if isinstance(digest, str) and re.fullmatch(r'[a-f0-9]{64}', digest) else None,
+            stderr_sha256=stderr if isinstance(stderr, str) and re.fullmatch(r'[a-f0-9]{64}', stderr) else None,
             exit_code=record.get('exit_code') if type(record.get('exit_code')) is int else None,
             cancel_requested=record.get('cancel_requested') is True, capability=capability,
-            attested_declared_version=attested_declared_version(record) if capability else None,
+            attested_declared_version=attestation['declared_tool_version'] if attestation else None,
+            attestation=ReceiptAttestation(**{name: attestation[name] for name in ReceiptAttestation.model_fields})
+                if attestation else None,
             catalog_eligible=eligible, catalog_issue=issue,
             source_review=saved_source_review(record) if eligible else None))
     return receipts

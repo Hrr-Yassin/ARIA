@@ -112,6 +112,32 @@ class WorkerServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post('/jobs', json={**job, **change})).status_code, 422)
         self.assertEqual(self.runtime.creates, 0)
 
+    async def test_opt_in_image_inventory_reports_only_configured_pins(self):
+        from security_tools.worker_profiles import Profile
+
+        image = 'sha256:' + 'a' * 64
+        missing = 'sha256:' + 'b' * 64
+        self.service.profiles = {
+            'nmap': Profile(image_id=image, tool_version='7.93', binary_sha256='d' * 64),
+            'semgrep': Profile(image_id=missing, tool_version='1.99.0', binary_sha256='e' * 64),
+        }
+        runtime = DockerRuntime(image)
+        runtime.cli = AsyncMock(return_value=(0, (image[7:] + '\nsha256:' + 'c' * 64 + '\n').encode(), b''))
+        self.service.runtime = runtime
+        default = await self.client.get('/capabilities')
+        self.assertNotIn('typed_image_inventory', default.json())
+        runtime.cli.assert_not_awaited()
+        response = await self.client.get('/capabilities?include_image_inventory=true')
+        self.assertEqual(response.json()['typed_image_inventory'], {
+            'status': 'checked', 'images': {'nmap.tcp.connect.v1': True, 'semgrep.source.scan.v1': False},
+        })
+        runtime.cli.assert_awaited_once_with('image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                                             timeout=1.5, limit=120000)
+        runtime.cli.return_value = (0, b'invalid output', b'private diagnostics')
+        response = await self.client.get('/capabilities?include_image_inventory=true')
+        self.assertEqual(response.json()['typed_image_inventory'], {'status': 'unavailable'})
+        self.assertNotIn('private diagnostics', response.text)
+
     async def test_duplicate_and_changed_payload_across_controller_restart(self):
         job = request()
         first, second = await asyncio.gather(self.service.submit(job), self.service.submit(job))

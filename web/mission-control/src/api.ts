@@ -43,7 +43,8 @@ export const sources: Record<SourceKey, Definition> = {
         ['matched', 'mismatch', 'not_reported', 'unavailable', 'invalid'].includes(text(worker.typed_contract_status))) &&
       (worker.typed_registry_sha256 == null || /^[a-f0-9]{64}$/.test(text(worker.typed_registry_sha256))) &&
       list('typed_adapters')(value) && rows(value.typed_adapters).every(row =>
-        field('tool')(row) && field('capability')(row) && typeof row.worker_available === 'boolean')
+        field('tool')(row) && field('capability')(row) && typeof row.worker_available === 'boolean' &&
+        (row.image_status === undefined || ['present', 'missing', 'unavailable', 'not_measured'].includes(text(row.image_status))))
   } },
   toolRestrictions: { url: id => '/api/sessions/' + id + '/tool-restrictions', valid: value =>
     field('session_id')(value) && Array.isArray(value.blocked) && value.blocked.every(item => typeof item === 'string') &&

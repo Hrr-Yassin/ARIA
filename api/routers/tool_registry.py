@@ -95,7 +95,7 @@ async def tool_registry(user: TokenData = Depends(get_current_user)) -> dict:
         status = "unreachable"
         try:
             async with asyncio.timeout(3):
-                advertised = await worker_jobs.client.capabilities()
+                advertised = await worker_jobs.client.capabilities(include_image_inventory=True)
             if not isinstance(advertised, dict):
                 raise RegistryError("Invalid worker capabilities")
             catalog = registry.catalog(advertised)

@@ -51,6 +51,15 @@ class DockerRuntime:
         if code or data.get('Driver', data.get('driver')) != 'bridge':
             raise RuntimeError('Worker requires a Docker bridge network')
 
+    async def installed_images(self) -> set[str]:
+        limit = 120000
+        code, raw, _ = await self.cli('image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                                      timeout=1.5, limit=limit)
+        lines = raw.splitlines()
+        if code or len(raw) >= limit or any(not re.fullmatch(rb'(?:sha256:)?[a-f0-9]{64}', line) for line in lines):
+            raise RuntimeError('Worker image inventory unavailable')
+        return {'sha256:' + line.decode('ascii').removeprefix('sha256:') for line in lines}
+
     def key_directory(self, job: dict, create: bool = False) -> Path:
         root = Path('/tmp') / ('aria-worker-http-' + str(os.getuid()))
         if create:

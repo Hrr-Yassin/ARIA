@@ -235,7 +235,7 @@ class MissionControlTests(OfflineCase):
         self.assertIsNone(data['commands'][0]['duration_ms'])
         self.assertNotIn('fixture-secret-', response.text)
 
-    async def test_worker_receipt_exposes_only_bound_typed_version(self):
+    async def test_worker_receipt_exposes_bound_provenance_and_source_review(self):
         from api.routers.mission import recent_worker_receipts
         created = datetime.fromisoformat(TS)
         capability = 'semgrep.source.scan.v1'
@@ -245,6 +245,7 @@ class MissionControlTests(OfflineCase):
         job = {'job_id': 'job-valid', 'state': 'succeeded', 'adapter_capability': capability,
                'adapter_request_sha256': 'a' * 64, 'adapter_registry_sha256': 'b' * 64,
                'adapter_attestation': attestation, 'stdout': 'private-output', 'exit_code': 0, 'output_hash': 'e' * 64,
+               'stderr_hash': 'f' * 64,
                'saved_source_review': {'output_sha256': 'e' * 64, 'parser_status': 'none',
                                        'observation_count': 1, 'truncated': False,
                                        'dynamic_python_evaluation_matches': 1}}
@@ -263,6 +264,10 @@ class MissionControlTests(OfflineCase):
         self.assertEqual(receipts[0].source_review.model_dump(), {
             'parser_status': 'parsed', 'unverified_observations': 1, 'truncated': False,
             'dynamic_python_evaluation_matches': 1})
+        self.assertEqual(receipts[0].stderr_sha256, 'f' * 64)
+        self.assertEqual(receipts[0].attestation.model_dump(), {
+            field: attestation[field] for field in ('image_id', 'request_sha256', 'registry_sha256')})
+        self.assertIsNone(receipts[1].attestation)
         self.assertIsNone(receipts[1].source_review)
         self.assertEqual(receipts[1].catalog_issue, 'Worker receipt state and exit status disagree')
         self.assertNotIn('private-output', str(receipts))

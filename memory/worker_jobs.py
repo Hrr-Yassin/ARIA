@@ -37,8 +37,8 @@ def catalogable_receipt_hashes(record: dict) -> dict[str, str]:
     return hashes
 
 
-def attested_declared_version(record: dict) -> str | None:
-    """Project a declared tool version only when its receipt bindings match."""
+def bound_adapter_attestation(record: dict) -> dict[str, str] | None:
+    """Project adapter metadata only when its durable receipt bindings match."""
     from pydantic import ValidationError
     from security_tools.models import AdapterAttestation
 
@@ -52,8 +52,13 @@ def attested_declared_version(record: dict) -> str | None:
             and attestation.request_sha256 == record.get('adapter_request_sha256')
             and attestation.registry_sha256 == record.get('adapter_registry_sha256')
             and re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[a-zA-Z0-9.+_-]*', attestation.declared_tool_version)):
-        return attestation.declared_tool_version
+        return attestation.model_dump()
     return None
+
+
+def attested_declared_version(record: dict) -> str | None:
+    attestation = bound_adapter_attestation(record)
+    return attestation['declared_tool_version'] if attestation else None
 
 
 def saved_source_review(record: dict) -> dict | None:
@@ -70,6 +75,11 @@ def saved_source_review(record: dict) -> dict | None:
     if (type(count) is not int or not 0 <= count <= 128 or type(truncated) is not bool
             or status not in ('none', 'invalid_output', 'tool_failed', 'timeout',
                               'resource_exhausted', 'cancelled', 'unknown')):
+        return None
+    if status == 'none':
+        if record['state'] != 'succeeded' or truncated:
+            return None
+    elif count != 0:
         return None
     summary = {'parser_status': 'parsed' if status == 'none' else status,
                'unverified_observations': count, 'truncated': truncated}
@@ -223,7 +233,7 @@ class WorkerClient:
         # HTTP exchange includes response reading/closure and worker-side work;
         # it cannot isolate network, container lifecycle or tool execution.
         operation = {('GET', '/capabilities'): 'capabilities', ('POST', '/jobs'): 'submit',
-                     ('POST', '/execute'): 'legacy_execute'}.get((method, path), 'other')
+                     ('POST', '/execute'): 'legacy_execute'}.get((method, path.partition('?')[0]), 'other')
         parts = path.split('/')
         if len(parts) == 3 and parts[1] == 'jobs' and method == 'GET':
             operation = 'status'
@@ -280,8 +290,9 @@ class WorkerClient:
             raise ValueError('Inconsistent worker exit status')
         return {**data, 'stdout': str(data.get('stdout', ''))[:100000], 'stderr': str(data.get('stderr', ''))[:10000]}
 
-    async def capabilities(self):
-        caps = await self.request('GET', '/capabilities')
+    async def capabilities(self, *, include_image_inventory: bool = False):
+        path = '/capabilities?include_image_inventory=true' if include_image_inventory else '/capabilities'
+        caps = await self.request('GET', path)
         if not isinstance(caps, dict) or caps.get('protocol') != 'aria-jobs-v1' or caps.get('idempotency') is not True or caps.get('cancellation') is not True or caps.get('network_scope') is not True:
             raise ValueError('Worker lacks required job capabilities')
         return caps
