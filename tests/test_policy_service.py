@@ -193,7 +193,8 @@ class EffectivePolicy(OfflineCase):
              patch('api.routers.tool_registry.recent_jobs', AsyncMock(return_value=[])), \
              patch('memory.team_tasks.team_store.view', AsyncMock(return_value={})), \
              patch('llm.engagement_budget.model_accounting.status', AsyncMock(return_value=accounting())), \
-             patch('memory.execution_authorization.recent_dispatch_count', AsyncMock(return_value=1)):
+             patch('memory.execution_authorization.recent_dispatch_count', AsyncMock(return_value=1)), \
+             patch('config.settings.settings.KALI_AGENT_URL', ''):    # independent of the host's .env
             response = await self.client.get('/api/engagements/engagement/policy')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()

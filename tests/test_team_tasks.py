@@ -1045,7 +1045,9 @@ class TeamTasks(OfflineCase):
             ({'dynamic_python_evaluation_matches': 0}, True, 0),
             ({'dynamic_python_evaluation_matches': True}, True, None),
             ({'dynamic_python_evaluation_matches': 4}, True, None),
-            ({'parser_status': 'invalid_output'}, True, None),
+            # Output that failed to parse cannot carry observations; a consistent report keeps its summary.
+            ({'parser_status': 'invalid_output'}, False, None),
+            ({'parser_status': 'invalid_output', 'observation_count': 0}, True, None),
             ({'output_sha256': 'f' * 64}, False, None),
         )
         for changes, has_summary, expected_matches in cases:
