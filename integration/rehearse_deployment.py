@@ -37,6 +37,25 @@ READS = ['/api/session/{sid}', '/api/session/{sid}/restore', '/api/engagements/{
          '/api/application-map/{sid}', '/api/report/{sid}/drafts', '/api/pentest/{sid}/campaign', '/api/pentest/{sid}/campaign/events', '/api/pentest/{sid}/campaign/health']
 PAGES = ['/', '/login', '/dashboard', '/static/scripts/app.js']
 # Values that legitimately differ between two reads of unchanged data.
+# Value changes the candidate makes on purpose, matched exactly and listed in docs/deployment-procedure.md.
+# They are reported as declared changes; any other change to existing data still fails the check.
+DECLARED_CHANGES = {
+    '/accounting': r'\.usage\.(calls|reserved_tokens|reported_tokens|reserved_cost_microusd|reported_cost_microusd|'
+                   r'unknown_usage_calls|unknown_cost_calls): null -> 0',     # no usage ledger yet means zero usage
+}
+
+
+def split_declared(changed: dict) -> tuple[dict, dict]:
+    import re
+    declared, unexpected = {}, {}
+    for path, items in changed.items():
+        pattern = next((rule for suffix, rule in DECLARED_CHANGES.items() if path.endswith(suffix)), None)
+        for item in items:
+            target = declared if pattern and re.fullmatch(pattern, item) else unexpected
+            target.setdefault(path, []).append(item)
+    return declared, unexpected
+
+
 VOLATILE = {'timings', 'elapsed_seconds', 'server_time', 'generated_at', 'now', 'observed_at', 'as_of', 'retrieved_at', 'checked_at', 'next_window_at', 'age_seconds',
             'next_window_open', 'last_heartbeat_at'}
 
@@ -289,6 +308,7 @@ def main(deployed: str, candidate: str) -> int:
             started = service.start()
             after = service.reads([old, scheduled])
             changed, _ = compare(before, after, restart_effects, names)
+            declared, changed = split_declared(changed)
             added = {path.split('/')[-1] + item.split('[')[0] for path, (_, content) in before.items() for item in differences(stable(content), stable(after[path][1]))[1]}
             mapped, chained = service.session(target.port), service.session(target.port)
             run = service.map(mapped)
@@ -303,6 +323,7 @@ def main(deployed: str, candidate: str) -> int:
             new_reads = service.reads([mapped, chained])
             candidate_effects = compare(first, new_reads, set(), {mapped: 'MAPPED'})[1]
             phases['candidate'] = {'fingerprint': expected, **started, 'token_still_valid': after[READS[0].format(sid=old)][0] == 200, 'changed_existing_data': changed,
+                                   'declared_changes': declared,
                                    'added_fields': sorted(added)[:40], 'accepted': accepted, 'campaign': {key: campaign_state.get(key) for key in ('state', 'goal', 'reason_code')},
                                    'reads': sorted({status for status, _ in new_reads.values()}),
                                    'restart_alone_changes': sorted(' '.join(item) for item in candidate_effects), **service.stop()}

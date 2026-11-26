@@ -258,6 +258,16 @@ async def browse(base: str, password: str, sessions: dict, out: Path, headless: 
         await ready('control', lab)
         await page.wait_for_selector('.policy-grid .policy-tile', timeout=30000)
         ui['lab_shows_program_card'] = await page.locator('.program-card').count()
+        # Narrow (phone) layout: nothing may overflow horizontally.
+        await page.set_viewport_size({'width': 390, 'height': 844})
+        await ready('control', lab)
+        await page.wait_for_selector('.policy-grid .policy-tile', timeout=30000)
+        ui['narrow_overflow_px'] = await page.evaluate('document.scrollingElement.scrollWidth - window.innerWidth')
+        await shot('11-control-center-narrow')
+        await ready('agents', lab)
+        await page.wait_for_selector('.topology svg .topology-node', timeout=30000)
+        ui['narrow_topology_overflow_px'] = await page.evaluate('document.scrollingElement.scrollWidth - window.innerWidth')
+        await shot('12-topology-narrow', page.locator('#live-topology'))
         await browser.close()
 
 

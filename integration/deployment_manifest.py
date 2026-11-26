@@ -53,9 +53,12 @@ def build(deployed: str, candidate: str) -> dict:
         'dependencies': part('requirements'),
         'user_interface': part('web/'),
         'worker_code_not_deployed_by_this_procedure': part('worker/', 'security_tools/'),
-        'new_settings': {'BROWSER_DISCOVERY_ENABLED': 'false unless the owner sets it'},
+        'new_settings': {'BROWSER_DISCOVERY_ENABLED': 'false unless the owner sets it',
+                         'OPENROUTER_ROUTE_ENDPOINTS': '4: a new quote routes over up to four approved endpoints; 1 keeps the single-endpoint pin',
+                         'OPENROUTER_ROUTE_PRICE_FACTOR': '1.5: route endpoints are priced within 1.5x of the cheapest; the quote ceiling covers them all'},
         'unchanged_by_this_deployment': ['.env and every secret', 'systemd units and drop-ins', 'PostgreSQL schema (0005)', 'Redis', 'the worker and its virtual machine',
-                                         'authorization policy', 'model routes, budgets and approvals', 'web/static/mission (built assets are untracked and unaffected)'],
+                                         'authorization policy', 'existing approved quotes, budgets and approvals (a route set applies only to quotes made after deployment)',
+                                         'web/static/mission (built assets are untracked and unaffected)'],
         'candidate_files': after, 'deployed_files': before}
 
 

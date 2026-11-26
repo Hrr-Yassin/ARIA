@@ -18,12 +18,14 @@ only; a changed manifest needs a new approval.
 | Candidate | named in the manifest |
 | Database | no migration; revision stays 0005 |
 | Dependencies | none |
-| Settings | one new setting, off by default (`BROWSER_DISCOVERY_ENABLED`) |
-| Secrets, units, model routes, approvals, authorization policy | unchanged |
+| Settings | `BROWSER_DISCOVERY_ENABLED` (off by default); `OPENROUTER_ROUTE_ENDPOINTS` (4) and `OPENROUTER_ROUTE_PRICE_FACTOR` (1.5), which shape only quotes refreshed after deployment. Set `OPENROUTER_ROUTE_ENDPOINTS=1` to keep pinning the single cheapest endpoint |
+| Model routes | an existing approved quote keeps its single endpoint. A quote refreshed afterwards lists up to four structured-output endpoints priced within 1.5x of the cheapest, tried in order with fallbacks disabled; its price ceiling and conservative rate cover the whole set, so the owner approves the ceiling. Replies naming the catalog's dated slug of the configured model (`deepseek/deepseek-v4-flash-20260423`) are accepted; other models are still rejected |
+| Secrets, units, approvals, authorization policy | unchanged |
+| API | new `GET /api/engagements/{id}/policy` (effective policy and reasons) and `POST /api/pentest/{id}/campaign/restart`; campaign status and health declare `controls`; tool readiness adds lifecycle, execution and descriptors; an owner-submitted task equal to an open one gets 409 `duplicate_task`; the accounting view no longer answers 503 for profiles that deny model sharing, and reports zero usage (instead of unknown) for an engagement that has no usage ledger yet, as admission already did. That last one is the only change to existing data the rehearsal sees, and it is declared in `integration/rehearse_deployment.py` |
 | Budgets | no existing budget changes at deployment. Afterwards, saving a *first* Lab or CTF profile on an engagement that still has its untouched creation budget ($0.50, never used) sets the $1 Lab/CTF default and logs it; refreshing a tariff renews an approved quote only at an unchanged or lower price |
 | Testing intensity | new profile field (passive, standard, aggressive), enforced by `check_operation`; profiles saved before it have none and keep their old behaviour |
 | Worker | **not deployed by this procedure**; the candidate works with the deployed worker's code (rehearsed). `worker/app.py` and `worker/store.py` change only how a worker that lost its database lock ends; deploy them with the next worker update |
-| Browser interface | one goal in the list and its details; Mission Control's guided profile form needs `web/static/mission` rebuilt (step 6a) |
+| Browser interface | one goal in the list and its details; Mission Control's guided profile form, Control Center, agent topology and Bug Bounty program card need `web/static/mission` rebuilt (step 6a) |
 
 ## Steps
 
@@ -68,6 +70,10 @@ old and new engagements on the old build without an error. Differences after a r
 - Profiles saved by the candidate keep their `intensity` field; the old build ignores it and enforces only
   the capability lists, which the presets already narrowed to the chosen intensity.
 - A $1 Lab/CTF default budget set by the candidate stays; the old build treats it as an approved budget.
+- A quote refreshed by the candidate keeps its route list; the old build reads only its first endpoint and
+  pins it, at the quote's ceiling price, which is never below that endpoint's own price.
+- Campaigns started by a restart stay ordinary campaigns. Duplicate-task refusals and the policy view disappear;
+  the old build's accounting view again answers 503 for profiles that deny model sharing.
 
 Restore the dump only if the database itself was damaged; a restore also discards work done since.
 
@@ -76,7 +82,8 @@ Restore the dump only if the database itself was damaged; a restore also discard
 `python -m integration.rehearse_deployment` performs deploy, acceptance, rollback and roll-forward with
 the real API of both commits on a disposable PostgreSQL, through the HTTP interface, with control
 restarts that separate restart effects from deployment effects. Its 14 checks are in the engineering
-report.
+report. Value changes the candidate makes on purpose are listed in `DECLARED_CHANGES` and reported
+separately; any other change to existing data fails `existing_data_unchanged_after_deploy`.
 
 ## A weakness this procedure does not remove
 
