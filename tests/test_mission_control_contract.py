@@ -144,6 +144,7 @@ class AccountingProjection(OfflineCase):
         from llm.engagement_budget import ModelLimits, USAGE_FIELDS, admission_snapshot, model_accounting
         selection = {'provider': 'openrouter', 'model': 'deepseek/deepseek-v4-flash'}
         app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id='owner', username='owner', role='user')
+        self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
         for usage, expected in (({}, 0), ({'calls': 2}, None)):
             budget = {'limits': ModelLimits().model_dump(), 'configured_selection': selection,
                       'admission': admission_snapshot({}, ModelLimits(), selection), 'usage': usage,

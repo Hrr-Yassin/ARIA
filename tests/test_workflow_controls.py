@@ -73,6 +73,7 @@ class CampaignControls(OfflineCase):
         from api.main import app
         owner = SimpleNamespace(user_id='owner', username='owner', role='user')
         app.dependency_overrides[get_current_user] = lambda: owner
+        self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
         row = {'id': 'old', 'state': 'completed', 'goal': 'web_mapping', 'target': 'http://192.168.77.20/',
                'objective': 'Map the lab application', 'max_steps': 8, 'auto_risk_threshold': 'green_only',
                'schedule': {'timezone': 'UTC', 'weekdays': [0, 1, 2, 3, 4], 'window_start': '08:00',

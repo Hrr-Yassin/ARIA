@@ -171,6 +171,7 @@ class EffectivePolicy(OfflineCase):
         from memory.database_models import SessionStatus
         owner = SimpleNamespace(user_id='owner', username='owner', role='user')
         app.dependency_overrides[get_current_user] = lambda: owner
+        self.addCleanup(app.dependency_overrides.pop, get_current_user, None)
         session = SimpleNamespace(status=SessionStatus.ACTIVE, attack_mode='lab', metadata_={}, scope=lab_scope(),
                                   target='192.168.77.20')
         owned = AsyncMock(return_value=session)
