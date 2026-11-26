@@ -1,9 +1,9 @@
 {
  "candidate": {
-  "commit": "6d05c1a3a456af0fa6ad393ec6f94e80abbcd86e",
+  "commit": "d0d2be1dcf90f3ef73e1e9bd743e056e2e8ea3e1",
   "files": 224,
-  "fingerprint": "312b006859e71a0f",
-  "tree": "2d6b576e5576ec052adc220da4422f49bc5ef5d7"
+  "fingerprint": "9cc7f29eb39db345",
+  "tree": "b64b8d50e899072daab2d9a901afc8143ac2cd5b"
  },
  "candidate_files": {
   "agents/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -37,13 +37,13 @@
   "api/routers/application_map.py": "dfd8fd16cc51ef62e45e9ead112baf16fda8bc7f98155e0e3debc08f61a125c9",
   "api/routers/burp.py": "7a4965b7a4d316e32a37df0966d0288714b57365b45acd74b8bb821f7312cf67",
   "api/routers/coding.py": "d8381af096319c2b2fa641d0c9b1ad2869d092a27bc5f9cd17ad217359476bc5",
-  "api/routers/engagement_profiles.py": "2126d2348643dcbfec065a47a0abc1df497a72c9cb10d8198553e34ba0af501e",
+  "api/routers/engagement_profiles.py": "655f123309840959a6873fd6da1f752aa22e8f6a90130bea1b8f2d57e8d92aa0",
   "api/routers/mission.py": "4f26f366cacde49264c388beebc6931634b6c8f77424f0f2d7524c17c43da8e5",
   "api/routers/pentest.py": "33dd4041ef81bc1696d408b24e3093b6b89b7193a3760f409e70a4e8cfd1a91b",
   "api/routers/programs.py": "c0142bfc7550671d4446e7e228b72fd2abcd5572e078fbf67d41c41b08671252",
   "api/routers/reports.py": "db0f7ba27b27379dd1163489d42066f4c07fdd40a63ad95c2c788b6da892022b",
   "api/routers/sessions.py": "7d0d8b8dfe71eea462de9e8907a972ebacfd85e037a5ce58a8851c4a6b42b40c",
-  "api/routers/team.py": "14bfd78aabe25b9308fc8dedc0436ef8461f56138820f8493cdae7877009bf0c",
+  "api/routers/team.py": "07b1a27ba3350663f28aeabc1dacf3181aefaf5486555fd86a7b19ee051d0089",
   "api/routers/tool_operations.py": "40c8226c75f9dd7950012f0ebbd0b80cc0881786d338fed0ab8b28a58b81d446",
   "api/routers/tool_registry.py": "67759fc15e8b6ff31da7fd982a8a4320b7af203440861280182e8d68078dd238",
   "api/session_access.py": "70ef2cb398459324d2d91d1fac4f011b0470a8fad2986e16c9a1a9fb90c144ad",
@@ -58,7 +58,7 @@
   "llm/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "llm/base_llm.py": "e4a05929f4e24a9387cb71135f9765c5641986f9d2e6021cabca6b0ec39b3731",
   "llm/context_budget.py": "ae1d034e61f635ec502a835082cad84d0997b127ac85c0df511ec5c3ba1edb23",
-  "llm/engagement_budget.py": "fc67235b75026a677e06e49ae38035bc93095ad477f9fe0d08ba24b974d94b75",
+  "llm/engagement_budget.py": "ca0d119bf5a107a331bdd42e7e4a3704bd2590b09a7671814f87891ace51cd45",
   "llm/gemini_client.py": "4fc977315f4b4bd6ec357516aa3f8cc3bbe7a65e141653973b12ba0267132cd1",
   "llm/groq_client.py": "f5fd2316eda6bfb919e4049244f49a73fee12dc47c0a8bcce7c0b31f3ba48382",
   "llm/local_client.py": "1851ba7cf928c257e90dbafd1b78508f1d4a69f1fc60f353b239a1941299306c",
@@ -81,7 +81,7 @@
   "memory/command_lifecycle.py": "1f401600abcd09351807e739063b245fe24a9aba9c1dc642faa861fb4a8d9eed",
   "memory/command_registry.py": "24dcf6b6b56ca0e6bc93da4095c7951854890750ea468dadf11f2d31c8c922c4",
   "memory/database_models.py": "a93158a6ac58a6b1cbaecd36fd62fb4a5c8e7b8ac45d2f87f37ba73b315213c9",
-  "memory/engagement_profiles.py": "cdadfb357b42b0cc3a3586afede3d7b82258894b83bdf7fae0c3fe57e5147024",
+  "memory/engagement_profiles.py": "2aecf6566df5955ea95223e0145c584a2fe94057ea22e90c191468d8dfa5b875",
   "memory/evidence_conflicts.py": "f28eacca638cc986fe377ed58bee9aa96ca7be9f3ba6f5c324268252da7dbc61",
   "memory/evidence_context.py": "d4938fd9fb8ea81a1f04a7298d3ed06863f9beb96224d020b2bc99e62467761d",
   "memory/execution_authorization.py": "e1fa179aa0a37338585b216d81b5cc6642894044dd8364aeca0c3060f62161e4",
@@ -98,7 +98,7 @@
   "memory/program_policy.py": "5efd980caef022471bb76f5a3761fd59f54c727ec7379d574371b8a40e8a554d",
   "memory/report_artifacts.py": "ee962ccfc4dae3dd8102827757a245c6b20fc4d83eb306c8dad99a8652bf2f25",
   "memory/research.py": "9218a421e1461499ef214ac65f70281ef18ed67faaf57cd5457b25779ed759df",
-  "memory/session_manager.py": "7b166bc00f759d1f7552ee0bde01dce12b6e52e90e844d6cd79fd3873eabf510",
+  "memory/session_manager.py": "64c8b560e66399aa3b70c40f7115d6f6e842a0a27125eadb83d4d3c98daef313",
   "memory/team_tasks.py": "9ed9a24abf61767026e3302ca7abcfaa9d6b24ccc49c32f1547c4df5efb03063",
   "memory/traffic_observations.py": "734515c7e7b8fe6e61d6abdd2743a46677756bbbf0cadabd0d3e30e504357547",
   "memory/vector_store.py": "ad1519a268d2472f4577c62bce54c226adcdaef31a90f43359d748d22e0cef3b",
@@ -165,7 +165,7 @@
   "web/mission-control/package-lock.json": "aea093eb5d9b4376c9639abe36f723aa78dec0b6caa59b8e057867967b49bef0",
   "web/mission-control/package.json": "fdb5673eb35689a65e520d9a805e3da6ad4b920d7b75798dc1b3fd06f8983381",
   "web/mission-control/src/analytics.ts": "bc54dbbcb1a3aa33d54f9b142574873a6b49b5dbdfbfbfab68f98a61e23d6ab4",
-  "web/mission-control/src/api.ts": "92eea507e698ee56e16f01f9379f288e553655616d5502f202abc167fb13a8d9",
+  "web/mission-control/src/api.ts": "2545d95dfcda8c461713b171932869c695510d6232105e6e92dedc7847be0cdf",
   "web/mission-control/src/bench.ts": "f253fa46b4b312b51cdbcc0d62b1f8751cb32135b0d828a5146b1cf052a82a8c",
   "web/mission-control/src/density.ts": "ccb0bed1e389ad599bdc222053540cf3daa2f1a780ef090848ff10df8cdfcd2a",
   "web/mission-control/src/dom.ts": "793df31ffb4ec639ea477ce5f5d1b270769c20f72b3bc0ad5b952cc303d8d9ea",
@@ -174,9 +174,9 @@
   "web/mission-control/src/knowledge-view.ts": "87ca7d91082fa447ecd2fb435487b0e9a0172f916af4e4ae7c182f0792d9b8e7",
   "web/mission-control/src/knowledge.ts": "817ab8052b3025a1b10e4fdea25942b43bd009067643bcd1e6c38fbcaa5bbd4f",
   "web/mission-control/src/main.ts": "af5974f3415c729f1643a446ec6c2a8026e9ae3b9a709b649604fa5e6c6f6ee2",
-  "web/mission-control/src/mission.css": "e0c9fed4af57624f1b7248cc0f28d3c6c2c3d158e3b985bc124cce210323f7c7",
+  "web/mission-control/src/mission.css": "0acb7e5f244cc68549c48f7c8cb629f14b8454711784a731a87d6e31b931c038",
   "web/mission-control/src/panels.ts": "b20a7db7dee189c81d000b4328b42233291aaf8bc22710abafa63e16688ac806",
-  "web/mission-control/src/profiles.ts": "1eab2203e7af3996321146dca5eac254f843fe7f3ba34b3ce980ad096e9acf2e",
+  "web/mission-control/src/profiles.ts": "0e04d207d0f776696afbf5a39678bbcdeaf9ba8d1bc5d4b4358d2cd53826d06a",
   "web/mission-control/src/store.ts": "435f2727e5a63d0c1a7c2fc8ee8812d1c0e5eb0ec6013634ff81da93c2bfe901",
   "web/mission-control/src/traffic.ts": "3e84717f0e445db34608c6c7c0ddf682fb4e734c4f89b7e044f35f78d40459db",
   "web/mission-control/src/views.ts": "2521de68afd3a1b04f4d1db1f13e3327977109f05f9e2da9e637855c807aa55e",
@@ -245,16 +245,34 @@
    "path": "api/main.py"
   },
   {
+   "after": "655f123309840959a6873fd6da1f752aa22e8f6a90130bea1b8f2d57e8d92aa0",
+   "before": "2126d2348643dcbfec065a47a0abc1df497a72c9cb10d8198553e34ba0af501e",
+   "change": "modified",
+   "path": "api/routers/engagement_profiles.py"
+  },
+  {
    "after": "33dd4041ef81bc1696d408b24e3093b6b89b7193a3760f409e70a4e8cfd1a91b",
    "before": "b80d6428ac1ea6072c68163ec30138b61b1235b43b1146a40b261b73e8fb8835",
    "change": "modified",
    "path": "api/routers/pentest.py"
   },
   {
+   "after": "07b1a27ba3350663f28aeabc1dacf3181aefaf5486555fd86a7b19ee051d0089",
+   "before": "14bfd78aabe25b9308fc8dedc0436ef8461f56138820f8493cdae7877009bf0c",
+   "change": "modified",
+   "path": "api/routers/team.py"
+  },
+  {
    "after": "1787042d6753f56b8e4024810a46b6a8379f69340e2ee2c4856b2627fcf839b1",
    "before": "77be8c45eb076446b5affddeb6e2534a65ceb24669186ed128077f47e0836bfe",
    "change": "modified",
    "path": "config/settings.py"
+  },
+  {
+   "after": "ca0d119bf5a107a331bdd42e7e4a3704bd2590b09a7671814f87891ace51cd45",
+   "before": "fc67235b75026a677e06e49ae38035bc93095ad477f9fe0d08ba24b974d94b75",
+   "change": "modified",
+   "path": "llm/engagement_budget.py"
   },
   {
    "after": "25abfc0f0f330cf9ccab093f2987e2e13886de8683515a55c5ea85f94a2b70c2",
@@ -275,10 +293,22 @@
    "path": "memory/campaign_store.py"
   },
   {
+   "after": "2aecf6566df5955ea95223e0145c584a2fe94057ea22e90c191468d8dfa5b875",
+   "before": "cdadfb357b42b0cc3a3586afede3d7b82258894b83bdf7fae0c3fe57e5147024",
+   "change": "modified",
+   "path": "memory/engagement_profiles.py"
+  },
+  {
    "after": "9218a421e1461499ef214ac65f70281ef18ed67faaf57cd5457b25779ed759df",
    "before": "3aafd62f7b3b845743d77ae9a98cff2b664414cacfaa3f524273c97338a644e8",
    "change": "modified",
    "path": "memory/research.py"
+  },
+  {
+   "after": "64c8b560e66399aa3b70c40f7115d6f6e842a0a27125eadb83d4d3c98daef313",
+   "before": "7b166bc00f759d1f7552ee0bde01dce12b6e52e90e844d6cd79fd3873eabf510",
+   "change": "modified",
+   "path": "memory/session_manager.py"
   },
   {
    "after": "e870e9f1518c477e985a187f150eb8eec657e071f74a1170b1eb3e9ed993f0f3",
@@ -327,6 +357,24 @@
    "before": "0462c4d9865c0009f2d0516e6878d4024c78897d9fe4f74c65deb7cbe600a752",
    "change": "modified",
    "path": "web/index.html"
+  },
+  {
+   "after": "2545d95dfcda8c461713b171932869c695510d6232105e6e92dedc7847be0cdf",
+   "before": "92eea507e698ee56e16f01f9379f288e553655616d5502f202abc167fb13a8d9",
+   "change": "modified",
+   "path": "web/mission-control/src/api.ts"
+  },
+  {
+   "after": "0acb7e5f244cc68549c48f7c8cb629f14b8454711784a731a87d6e31b931c038",
+   "before": "e0c9fed4af57624f1b7248cc0f28d3c6c2c3d158e3b985bc124cce210323f7c7",
+   "change": "modified",
+   "path": "web/mission-control/src/mission.css"
+  },
+  {
+   "after": "0e04d207d0f776696afbf5a39678bbcdeaf9ba8d1bc5d4b4358d2cd53826d06a",
+   "before": "1eab2203e7af3996321146dca5eac254f843fe7f3ba34b3ce980ad096e9acf2e",
+   "change": "modified",
+   "path": "web/mission-control/src/profiles.ts"
   },
   {
    "after": "533ca95d45937de2ec019e19515fea1b645b0e4a6e536fc7a165ed143b53cd9b",
@@ -596,6 +644,9 @@
  ],
  "user_interface": [
   "web/index.html",
+  "web/mission-control/src/api.ts",
+  "web/mission-control/src/mission.css",
+  "web/mission-control/src/profiles.ts",
   "web/static/scripts/app.js"
  ],
  "version": 1,

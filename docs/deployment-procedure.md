@@ -19,9 +19,11 @@ only; a changed manifest needs a new approval.
 | Database | no migration; revision stays 0005 |
 | Dependencies | none |
 | Settings | one new setting, off by default (`BROWSER_DISCOVERY_ENABLED`) |
-| Secrets, units, routes, budgets, approvals, authorization policy | unchanged |
+| Secrets, units, model routes, approvals, authorization policy | unchanged |
+| Budgets | no existing budget changes at deployment. Afterwards, saving a *first* Lab or CTF profile on an engagement that still has its untouched creation budget ($0.50, never used) sets the $1 Lab/CTF default and logs it; refreshing a tariff renews an approved quote only at an unchanged or lower price |
+| Testing intensity | new profile field (passive, standard, aggressive), enforced by `check_operation`; profiles saved before it have none and keep their old behaviour |
 | Worker | **not deployed by this procedure**; the candidate works with the deployed worker's code (rehearsed). `worker/app.py` and `worker/store.py` change only how a worker that lost its database lock ends; deploy them with the next worker update |
-| Browser interface | one goal in the list and its details; no rebuild of `web/static/mission` |
+| Browser interface | one goal in the list and its details; Mission Control's guided profile form needs `web/static/mission` rebuilt (step 6a) |
 
 ## Steps
 
@@ -39,6 +41,8 @@ runs from.
    The running process imports modules lazily and serves `web/` from disk, so files must not change under it.
 5. **Switch.** `git -C MAIN switch --detach <candidate commit>`.
 6. **Verify on disk.** `python -I integration/deployment_manifest.py verify --tree MAIN`.
+6a. **Rebuild Mission Control.** Keep the old bundle: `cp -a MAIN/web/static/mission ~/aria-backups/mission-before`,
+   then `npm --prefix MAIN/web/mission-control run build` (uses the installed, locked `node_modules`).
 7. **Start.** `systemctl --user start aria.service`.
 8. **Verify running.** `curl -sI http://127.0.0.1:7000/api/health` answers 200 with
    `x-aria-build:` equal to the candidate fingerprint. Sign in; open an existing engagement; confirm its
@@ -49,7 +53,8 @@ If any of 6–8 fails, roll back.
 ## Rollback
 
 1. `systemctl --user stop aria.service`
-2. `git -C MAIN switch --detach a7203e8`
+2. `git -C MAIN switch --detach a7203e8`; if step 6a ran, restore the bundle:
+   `rm -rf MAIN/web/static/mission && cp -a ~/aria-backups/mission-before MAIN/web/static/mission`
 3. `python -I integration/deployment_manifest.py verify --tree MAIN --state deployed`
 4. `systemctl --user start aria.service`; `x-aria-build` must be `4a75836bb8cceb0a`.
 
@@ -60,6 +65,9 @@ old and new engagements on the old build without an error. Differences after a r
   it: its runs answer `unsupported_goal`.
 - `max_runs` and `runs_completed` are ignored.
 - Research candidates recorded by the candidate remain, unverified.
+- Profiles saved by the candidate keep their `intensity` field; the old build ignores it and enforces only
+  the capability lists, which the presets already narrowed to the chosen intensity.
+- A $1 Lab/CTF default budget set by the candidate stays; the old build treats it as an approved budget.
 
 Restore the dump only if the database itself was damaged; a restore also discards work done since.
 
