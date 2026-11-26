@@ -170,7 +170,7 @@ class Service:
         update = {'expected_revision': 0, 'reason': 'Rehearsal fixture', 'profile': {
             'kind': 'private_lab', 'targets': ['127.0.0.1'], 'permitted_capabilities': list(capabilities), 'ports': [port], 'inventory': ['127.0.0.1'], 'approval': 'sensitive',
             'ownership_statement': 'The owner operates this loopback fixture and authorizes testing of it.',
-            'isolation': {'network_isolated': True, 'description': 'Loopback fixture'}, 'limits': {'max_operations_per_hour': 500}}}
+            'isolation': {'network_isolated': True, 'description': 'Loopback fixture'}, 'limits': {'max_operations_per_hour': 120}}}  # the standard intensity ceiling
         profile = self.call('PUT', f'/api/engagements/{sid}/profile', update)
         assert (status, profile[0]) == (200, 200), (status, answer, profile)
         return sid

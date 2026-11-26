@@ -61,7 +61,7 @@ async def team_events(session_id: str, after: int = Query(default=0, ge=0), user
 
 @router.post('/{session_id}/tasks')
 async def create_task(session_id: str, body: CreateTask, user: TokenData = Depends(get_current_user)):
-    return await team_store.create(session_id, user.user_id, body)
+    return await team_store.create(session_id, user.user_id, body, reject_duplicates=True)
 
 
 @router.get('/{session_id}/tasks/{task_id}/completion-readiness')

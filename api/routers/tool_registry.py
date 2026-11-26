@@ -34,17 +34,9 @@ async def tool_restrictions(session_id: str, user: TokenData = Depends(get_curre
         if not isinstance(blocked, list) or any(not isinstance(item, str) for item in blocked):
             raise HTTPException(409, 'Stored capability restrictions are invalid')
         state = session.status.value if session.status is not None else 'unknown'
-        blockers = []
-        if state != 'active':
-            blockers.append('engagement_inactive')
-        if isinstance(session.metadata_, dict) and session.metadata_.get('worker_blocked'):
-            blockers.append('worker_execution_fenced')
-        if 'program_policy' in scope:
-            blockers.append('program_policy')
-        elif session.attack_mode == 'bug_bounty' or scope.get('mode') == 'bug_bounty':
-            blockers.append('bug_bounty_mode')
-        if not isinstance(scope.get('targets'), list) or not scope['targets']:
-            blockers.append('missing_scope')
+        from memory.policy_service import engagement_blockers
+        blockers = engagement_blockers(scope, session.metadata_ if isinstance(session.metadata_, dict) else {},
+                                       state, session.attack_mode)
         audit = {}
         known_blocked = {adapter.capability for adapter in ADAPTERS.values()}.intersection(blocked)
         if known_blocked:
@@ -118,6 +110,55 @@ async def tool_registry(user: TokenData = Depends(get_current_user)) -> dict:
     }
 
 
+async def worker_probe() -> tuple[dict | None, str]:
+    """Bounded, authenticated worker capability probe; never exposes endpoints or transport errors."""
+    if not settings.KALI_AGENT_URL:
+        return None, 'not_configured'
+    try:
+        async with asyncio.timeout(3):
+            advertised = await worker_jobs.client.capabilities()
+        return (advertised, 'online') if isinstance(advertised, dict) else (None, 'unreachable')
+    except Exception:
+        return None, 'unreachable'  # Do not expose worker endpoints or transport failures.
+
+
+async def recent_jobs(session_id: str, limit: int = 200) -> list[dict]:
+    """Most recent worker job records of one engagement (bounded), for adapter execution state."""
+    async with async_session() as db:
+        rows = (await db.execute(select(DecisionLog.metadata_).where(
+            DecisionLog.session_id == session_id, DecisionLog.decision_type == 'worker_job')
+            .order_by(DecisionLog.created_at.desc()).limit(limit))).scalars().all()
+    return [dict(row) for row in rows if isinstance(row, dict)]
+
+
+async def session_readiness(session_id: str, owner: str) -> tuple[dict, dict, str]:
+    """Readiness of every typed adapter for one owned engagement, with lifecycle and execution state."""
+    from memory.engagement_profiles import stored_profile
+    from memory.team_tasks import team_store
+    from security_tools.adapters import contract_digest
+    from security_tools.intelligence import readiness
+    async with async_session() as db:
+        session = await owned_engagement(db, session_id, owner, read_only=True)
+        scope = session.scope if isinstance(session.scope, dict) else {}
+        target = session.target or ''
+    blocked = scope.get('blocked_typed_capabilities', [])
+    blocked = [item for item in blocked if isinstance(item, str)] if isinstance(blocked, list) else []
+    advertised, status = await worker_probe()
+    ledger = await team_store.view(session_id, owner)
+    state = (next(iter(ledger.get('investigation_reasoning', [])), {}) or {}).get('state') or {}
+    profile = stored_profile(scope)
+    if profile is None and scope.get('profile_required'):
+        profile = {'permitted_capabilities': [], 'prohibited_capabilities': []}   # nothing may run yet
+    from memory.worker_jobs import MAX_ACTIVE_JOBS, TERMINAL
+    jobs = await recent_jobs(session_id)
+    report = readiness(advertised if status == 'online' else None, local_digest=contract_digest(),
+                       blocked=blocked, worker_status=status,
+                       recent_outcomes=state.get('verification_results', {}).values(), profile=profile, jobs=jobs)
+    report['worker_jobs'] = {'active': sum(job.get('state') not in TERMINAL for job in jobs),
+                             'max_active': MAX_ACTIVE_JOBS, 'recent': len(jobs)}
+    return report, {'state': state, 'scope': scope, 'target': target}, status
+
+
 @router.get('/sessions/{session_id}/tool-readiness')
 async def tool_readiness(session_id: str, user: TokenData = Depends(get_current_user)) -> dict:
     """Operator view: capability readiness and reasons, recommended next tools, recent outcomes.
@@ -125,34 +166,10 @@ async def tool_readiness(session_id: str, user: TokenData = Depends(get_current_
     Recommendations are proposals from the reasoning state; every run still needs
     the existing command-bound owner approval.
     """
-    from memory.team_tasks import team_store
-    from security_tools.adapters import contract_digest
-    from security_tools.intelligence import readiness, select_tools
-    async with async_session() as db:
-        session = await owned_engagement(db, session_id, user.user_id, read_only=True)
-        scope = session.scope if isinstance(session.scope, dict) else {}
-        target = session.target or ''
-    blocked = scope.get('blocked_typed_capabilities', [])
-    blocked = [item for item in blocked if isinstance(item, str)] if isinstance(blocked, list) else []
-    advertised, status = None, 'not_configured'
-    if settings.KALI_AGENT_URL:
-        status = 'unreachable'
-        try:
-            async with asyncio.timeout(3):
-                advertised = await worker_jobs.client.capabilities()
-            status = 'online' if isinstance(advertised, dict) else 'unreachable'
-        except Exception:
-            advertised = None  # Do not expose worker endpoints or transport failures.
-    ledger = await team_store.view(session_id, user.user_id)
-    state = (next(iter(ledger.get('investigation_reasoning', [])), {}) or {}).get('state') or {}
-    from memory.engagement_profiles import stored_profile
-    profile = stored_profile(scope)
-    if profile is None and scope.get('profile_required'):
-        profile = {'permitted_capabilities': [], 'prohibited_capabilities': []}   # nothing may run yet
-    report = readiness(advertised if status == 'online' else None, local_digest=contract_digest(),
-                       blocked=blocked, worker_status=status,
-                       recent_outcomes=state.get('verification_results', {}).values(), profile=profile)
-    report['recommendations'] = select_tools(state, report, target=target, scope=scope)
+    from security_tools.intelligence import select_tools
+    report, context, _ = await session_readiness(session_id, user.user_id)
+    state = context['state']
+    report['recommendations'] = select_tools(state, report, target=context['target'], scope=context['scope'])
     report['recent_outcomes'] = list(state.get('verification_results', {}).values())[-20:]
     report['session_id'] = session_id
     report['observed_at'] = datetime.now(timezone.utc).isoformat()

@@ -376,10 +376,26 @@ def check_operation(scope: dict[str, Any], command: str, tool: str, risk: str,
         if scope.get('profile_required'):
             raise ProfileDenied('profile_required', 'Configure an authorization profile before any execution')
         return None                     # legacy engagement created before profiles: unchanged scope rules
+    if profile.get('integrity') != 'valid':
+        raise ProfileDenied('profile_invalid', 'The stored authorization profile failed validation')
+    return check_capability(scope, capability_of(command, tool), risk, now)
+
+
+def check_capability(scope: dict[str, Any], capability: str, risk: str,
+                     now: datetime | None = None) -> dict[str, Any] | None:
+    """The profile rules for one capability at one risk: the single evaluation behind enforcement.
+
+    ``check_operation`` (enforcement) and ``memory.policy_service`` (explanations) both call this,
+    so an explanation cannot disagree with what ExecutionAuthorization enforces.
+    """
+    profile = stored_profile(scope)
+    if profile is None:
+        if scope.get('profile_required'):
+            raise ProfileDenied('profile_required', 'Configure an authorization profile before any execution')
+        return None
     now = now or datetime.now(timezone.utc)
     if profile.get('integrity') != 'valid':
         raise ProfileDenied('profile_invalid', 'The stored authorization profile failed validation')
-    capability = capability_of(command, tool)
     if capability in profile.get('prohibited_capabilities', []):
         raise ProfileDenied('capability_prohibited', f'{capability} is prohibited by the {profile["kind"]} profile')
     if capability not in profile.get('permitted_capabilities', []):

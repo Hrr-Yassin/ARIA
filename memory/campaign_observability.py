@@ -554,7 +554,7 @@ def build_campaign_health(row: dict, now: datetime, *, run_status=None,
     # Local import avoids a module cycle: campaign_store imports this module
     # for bounded event persistence.
     from memory.campaign_store import (
-        CampaignValidationError, campaign_status, validate_retry, validate_usage,
+        CampaignValidationError, campaign_controls, campaign_status, validate_retry, validate_usage,
     )
 
     now = _parse_time(now) or datetime.now(UTC)
@@ -814,6 +814,7 @@ def build_campaign_health(row: dict, now: datetime, *, run_status=None,
         "session_id": row.get("session_id"),
         "state": state,
         "terminal": terminal,
+        "controls": campaign_controls(state),
         "goal": _safe_text(row.get("goal"), 100),
         "target": _safe_text(row.get("target"), 500),
         "generated_at": now.isoformat(),

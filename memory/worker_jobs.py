@@ -17,6 +17,7 @@ from config.settings import settings
 from memory.database_models import DecisionLog, PentestSession, async_session
 
 TERMINAL = {'succeeded', 'failed', 'cancelled'}
+MAX_ACTIVE_JOBS = 5          # concurrent unfinished worker jobs per engagement
 STATES = TERMINAL | {'prepared', 'dispatching', 'queued', 'running', 'cancel_requested', 'unknown'}
 log = structlog.get_logger(__name__)
 
@@ -96,7 +97,7 @@ class SQLJobStore:
                 raise HTTPException(409, 'Engagement execution is fenced')
             active = (await db.execute(select(DecisionLog).where(DecisionLog.session_id == job['session_id'],
                 DecisionLog.decision_type == 'worker_job', DecisionLog.metadata_['state'].as_string().not_in(TERMINAL)))).scalars().all()
-            if len(active) >= 5 or any(r.metadata_['state'] in {'unknown', 'cancel_requested'} or r.metadata_.get('cancel_requested') for r in active):
+            if len(active) >= MAX_ACTIVE_JOBS or any(r.metadata_['state'] in {'unknown', 'cancel_requested'} or r.metadata_.get('cancel_requested') for r in active):
                 raise HTTPException(409, 'Engagement has active or unresolved worker jobs')
             policy = (session.scope or {}).get('program_policy')
             if policy:

@@ -42,6 +42,28 @@ LIVE_STATES = frozenset({"scheduled", "starting", "running", "pausing",
 # Only these states may consume provider budget.  ``pausing`` is included so a
 # graceful pause does not deny the step already in flight.
 MODEL_STATES = frozenset({"starting", "running", "pausing"})
+CONTROLS = ("start", "pause", "resume", "cancel", "restart")
+
+
+def campaign_controls(state: Optional[str]) -> dict:
+    """Operator controls the supervisor accepts in ``state``; Mission Control renders only these.
+
+    Mirrors the transitions enforced by ``CampaignSupervisor`` and the start route: the
+    routes still re-check ownership, state and policy on every request.
+    """
+    state = state or "not_started"
+    rules = {
+        "start": (state == "not_started" or state in TERMINAL_STATES,
+                  "A campaign is active; pause, cancel or let it end first."),
+        "pause": (state in {"scheduled", "starting", "running"},
+                  "Only a scheduled or running campaign can be paused."),
+        "resume": (state == "paused", "Only a paused campaign can be resumed."),
+        "cancel": (state in LIVE_STATES - {"cancelling"}, "The campaign is not live."),
+        "restart": (state in TERMINAL_STATES,
+                    "Only an ended campaign can be restarted with its previous goal and limits."),
+    }
+    return {name: {"allowed": allowed, "reason": "" if allowed else reason}
+            for name, (allowed, reason) in rules.items()}
 MAX_REASON = 200
 MAX_DETAIL = 2000
 MAX_DAILY_ENTRIES = 31
@@ -649,6 +671,7 @@ def campaign_status(row: dict, now: datetime, *,
             "next_action_at": _iso(row.get("next_action_at")),
         },
         "run": run_status,
+        "controls": campaign_controls(row.get("state")),
     }
     try:
         schedule = _schedule_model(row.get("schedule"))

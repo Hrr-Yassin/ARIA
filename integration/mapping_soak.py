@@ -108,7 +108,7 @@ async def add_session() -> None:
     await profile_store.update(plan['sid'], plan['owner'], ProfileUpdate(expected_revision=0, reason='Soak fixture', profile=PrivateLabProfile(
         targets=['127.0.0.1'], permitted_capabilities=['curl'], ports=[plan['port']], inventory=['127.0.0.1'], approval='sensitive',
         ownership_statement='The owner operates this loopback fixture and authorizes testing of it.',
-        isolation={'network_isolated': True, 'description': 'Loopback fixture'}, limits={'max_operations_per_hour': 1000})))
+        isolation={'network_isolated': True, 'description': 'Loopback fixture'}, intensity='aggressive', limits={'max_operations_per_hour': 600})))  # highest Lab rate ceiling
     await engine.dispose()
 
 
