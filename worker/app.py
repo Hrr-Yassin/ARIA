@@ -60,7 +60,18 @@ async def body(request: Request, model: type[BaseModel]) -> dict:
         raise HTTPException(422, 'Invalid worker request') from None
 
 
-def create_app(service: WorkerService | None = None, token: str | None = None) -> FastAPI:
+def stop_without_ownership() -> None:
+    """End this process at once: it can no longer record anything or fence a second worker.
+
+    A service manager restarts it (Restart=on-failure), and startup recovery then cancels what it left
+    behind. Staying up would only answer 503 and leave containers running until someone noticed.
+    """
+    os.write(2, b'Worker database ownership was lost; stopping so that a restart can reconcile\n')
+    os._exit(70)
+
+
+def create_app(service: WorkerService | None = None, token: str | None = None,
+               on_ownership_lost=stop_without_ownership) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         if service is None:
@@ -100,6 +111,8 @@ def create_app(service: WorkerService | None = None, token: str | None = None) -
                     app.state.healthy = True
                 except Exception:
                     app.state.healthy = False
+                    if getattr(app.state.service.store, 'lost', False):
+                        on_ownership_lost()
                 await asyncio.sleep(.5)
         app.state.healthy = True
         task = asyncio.create_task(monitor())

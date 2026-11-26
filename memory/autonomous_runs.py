@@ -67,6 +67,8 @@ RUN_TRANSITIONS = {
 RISK_THRESHOLDS = {"green_only", "green_orange", "manual"}
 RESTORABLE_BLOCKED_REASONS = {
     "restart_reconciliation", "run_interrupted",
+    # Set only when no request was dispatched; unresolved jobs still refuse a restore.
+    "worker_unavailable",
     "specialist_integration_failed", "specialist_context_unavailable",
     "campaign_supervisor_required",
 }
@@ -175,6 +177,12 @@ def build_checkpoint(snapshot: dict) -> dict:
                 hashes.append(text)
             if len(hashes) >= MAX_COMMANDS:
                 break
+    settled: list[str] = []
+    raw_settled = snapshot.get("settled_command_hashes")
+    for value in raw_settled if isinstance(raw_settled, (list, tuple)) else ():
+        if isinstance(value, str) and HEX64.fullmatch(value) and value not in settled:
+            settled.append(value)
+    settled = settled[:MAX_COMMANDS]
     tools: list[str] = []
     capabilities = snapshot.get("capabilities")
     if isinstance(capabilities, dict):
@@ -218,6 +226,8 @@ def build_checkpoint(snapshot: dict) -> dict:
             snapshot.get("reviewed_evidence_job_ids"), MAX_COMMANDS, MAX_JOB_TEXT),
         "executed_commands": executed_commands,
         "executed_command_hashes": hashes,
+        # Optional: absent in checkpoints written before web mapping.
+        "settled_command_hashes": settled,
         "steps_taken": steps_taken,
         "max_steps": max_steps,
         "successful_steps": max(0, _int(snapshot.get("successful_steps"))),
@@ -388,6 +398,12 @@ def validate_checkpoint(checkpoint, *, expected_run_id: str = "",
              "Checkpoint command digests are incomplete")
     _require(all(isinstance(item, str) and HEX64.fullmatch(item) for item in hashes),
              "Checkpoint command digest is malformed")
+
+    settled = checkpoint.get("settled_command_hashes", [])
+    _require(isinstance(settled, list) and len(settled) <= MAX_COMMANDS
+             and len(set(settled)) == len(settled)
+             and all(isinstance(item, str) and HEX64.fullmatch(item) for item in settled),
+             "Checkpoint settled command list is malformed")
 
     for field in ("steps_taken", "max_steps", "successful_steps", "model_calls",
                   "remaining_steps", "remaining_model_calls", "auth_revision",

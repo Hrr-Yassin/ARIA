@@ -41,13 +41,61 @@ VALIDATION_BASELINE: dict[str, dict[str, Any]] = {
 }
 _VERSION = re.compile(r'^[0-9]+(?:\.[0-9]+)+[a-zA-Z0-9.+_-]*$')
 
+# Adapter lifecycle, from the weakest to the strongest claim. A Python contract alone is only
+# "registered"; "available" needs the worker to advertise a pinned installation that readiness
+# accepts for this engagement; "running" needs an unfinished job in the ledger.
+LIFECYCLE = ('registered', 'unavailable', 'available', 'running')
+INSTALLATION = ('not_installed', 'advertised', 'installed')
+EXECUTION = ('idle', 'running', 'completed', 'failed', 'cancelled', 'unknown')
+# Container envelopes enforced by worker/runtime.py (kept in step by tests).
+RESOURCE_ENVELOPES = {'standard': {'memory_mib': 256, 'pids': 64, 'cpus': 1},
+                      'large': {'memory_mib': 1024, 'pids': 128, 'cpus': 1}}
+LARGE_ADAPTERS = frozenset({'playwright', 'zap'})
+_JOB_EXECUTION = {'prepared': 'running', 'dispatching': 'running', 'queued': 'running', 'running': 'running',
+                  'cancel_requested': 'running', 'succeeded': 'completed', 'failed': 'failed',
+                  'cancelled': 'cancelled', 'unknown': 'unknown'}
+
+
+def descriptor(adapter) -> dict[str, Any]:
+    """Static capability descriptor: contract, schemas, limits. Describes; never grants."""
+    schema = adapter.input_model.model_json_schema()
+    return {'input_schema': adapter.input_model.__name__, 'output_schema': adapter.output_model.__name__,
+            'input_fields': sorted(schema.get('properties', {})), 'required_fields': sorted(schema.get('required', [])),
+            'executable': adapter.executable, 'timeout_seconds': adapter.timeout,
+            'resource_envelope': 'large' if adapter.name in LARGE_ADAPTERS else 'standard',
+            'resources': RESOURCE_ENVELOPES['large' if adapter.name in LARGE_ADAPTERS else 'standard']}
+
+
+def latest_jobs(jobs: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Most recent job record per typed capability (by creation time)."""
+    latest: dict[str, dict[str, Any]] = {}
+    for job in jobs:
+        capability = job.get('adapter_capability') if isinstance(job, dict) else None
+        created = job.get('created_at') if isinstance(job, dict) else None
+        if not isinstance(capability, str) or not isinstance(created, (int, float)):
+            continue
+        if capability not in latest or created > latest[capability]['created_at']:
+            latest[capability] = job
+    return latest
+
+
+def execution_state(job: dict[str, Any] | None) -> dict[str, Any]:
+    if job is None:
+        return {'state': 'idle', 'job_id': None, 'job_state': None, 'started_at': None, 'exit_code': None}
+    from datetime import datetime, timezone
+    created = job.get('created_at')
+    return {'state': _JOB_EXECUTION.get(job.get('state'), 'unknown'), 'job_id': job.get('job_id'),
+            'job_state': job.get('state'),
+            'started_at': datetime.fromtimestamp(created, timezone.utc).isoformat() if isinstance(created, (int, float)) else None,
+            'exit_code': job.get('exit_code') if type(job.get('exit_code')) is int else None}
+
 
 # ── Capability discovery and version compatibility ─────────────────────────
 
 def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
               blocked: Iterable[str] = (), worker_status: str = 'online',
               recent_outcomes: Iterable[dict[str, Any]] = (),
-              profile: dict[str, Any] | None = None) -> dict[str, Any]:
+              profile: dict[str, Any] | None = None, jobs: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """Explain per capability whether it is ready, and why not.
 
     ``advertisement`` is the worker's authenticated ``/capabilities`` payload.
@@ -71,6 +119,7 @@ def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
     else:
         contract = 'mismatch'
     blocked_set = set(blocked)
+    running = latest_jobs(jobs)
     entries = []
     for adapter in ADAPTERS.values():
         capability = adapter.capability
@@ -121,8 +170,15 @@ def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
             status = 'unconfirmed'
         else:
             status = 'ready'
+        selectable = status in {'ready', 'unconfirmed'}
+        installation = 'not_installed' if not available else 'installed' if image else 'advertised'
+        execution = execution_state(running.get(capability))
+        lifecycle = ('running' if execution['state'] == 'running' else 'available' if selectable
+                     else 'unavailable' if installation != 'not_installed' else 'registered')
         entries.append({'capability': capability, 'tool': adapter.name, 'status': status,
-                        'ready': status == 'ready', 'selectable': status in {'ready', 'unconfirmed'},
+                        'ready': status == 'ready', 'selectable': selectable,
+                        'lifecycle': lifecycle, 'installation': installation, 'execution': execution,
+                        'descriptor': descriptor(adapter),
                         'reasons': reasons, 'declared_version': version,
                         'runtime_verified': bool(last and last.get('evidence_usable')),
                         'last_outcome': ({k: last.get(k) for k in ('category', 'job_id', 'evidence_id', 'exit_code')}
@@ -134,6 +190,7 @@ def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
             'summary': {status: sum(e['status'] == status for e in entries)
                         for status in ('ready', 'failing', 'unconfirmed', 'incompatible', 'unvalidated', 'blocked',
                                        'unavailable')},
+            'lifecycle_summary': {state: sum(e['lifecycle'] == state for e in entries) for state in LIFECYCLE},
             'authorization': 'Readiness grants no execution permission; each run needs owner approval.'}
 
 

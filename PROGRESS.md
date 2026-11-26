@@ -1045,3 +1045,32 @@ New sessions persist proposed caps of 100 provider calls, 100,000 reserved token
 - **Checks:** full offline suite 1025/1026 (the known pre-existing failure); Pyright clean on changed files.
 - **Unverified:** model-driven autonomy and the live collaboration comparison.
 
+
+## 2026-11-25 — Autonomous web mapping, confirmation and recovery
+
+- **Found:** the loop reached 10 of 91 labelled endpoints with a perfect planner because it stopped after one HTTP response and ended on the first failure; no run could start under an active program policy; a campaign could not exceed 12 steps.
+- **Implemented:** goal `web_mapping` with a receipt-derived frontier, run continuation, opt-in chained campaigns (`max_runs`, default 1), opt-in offline browser discovery, receipt interpretation, controlled confirmation and research-queue recording.
+- **Measured** (author-written loopback applications, frozen before the code, one clean run each): holdout 1 39/43, JavaScript holdout 37/40 with the browser (26/40 without, 7/40 before); candidates 10/12 with 0 false; confirmation precision 0.70 to 1.00, recall 7/7 to 6/7. On ARIA's own application, which was not written for this: 21 of 80 routes known after 40 steps (clean).
+- **Real services:** PostgreSQL 16.6, the worker HTTP service and SIGKILLed API processes; 0 requests repeated except the one whose outcome was unknown. The container and the human were simulated.
+- **Not done:** deployment, commit, any lab target, authenticated or multi-identity work, real model calls (blocked: `unknown_usage` and `model_tariff_invalid`, 0 calls).
+- See [docs/autonomous-mapping.md](docs/autonomous-mapping.md).
+
+
+## 2026-11-25 — Reliability, independent laboratory, preauthorization proposal, reproducible report
+
+- **Committed** on `autonoms_pentesters` (local, not pushed): the mapping work above, the fixes below and their evidence. Development moved to the worktree `.local-lab/dev`; the main checkout stays on the deployed commit `a7203e8`.
+- **Disclosure:** edits to `web/index.html` and `web/static/scripts/app.js` were served by the running service from the main checkout for part of the day, without approval. Restored; no restart. A reboot at 15:59 had already started earlier uncommitted work.
+- **Found by soaking real services and repaired:** runs stuck `active` after a storage outage, unknown outcomes settled only at startup, outages before dispatch reported as unknown, a worker without its lock that never stopped. Paired soak: see [docs/engineering-report.md](docs/engineering-report.md).
+- **Independent laboratory:** pinned official images, containers without network, 146 documented items, oracles that share no code with ARIA. Installation awaits approval of one manifest hash ([lab/independent](lab/independent/README.md)).
+- **Preauthorization:** evaluator and shadow measurement on this branch (the gate does not use it); complete wiring only on `preauthorization-proposal`, off by default, awaiting approval.
+- **OpenRouter:** quote refreshed through ARIA, 2.23 times the approved price; C08 settlement prepared and rehearsed, not executed; 0 model calls.
+- **Deployment:** manifest, procedure and rehearsal (deploy, accept, roll back, roll forward) prepared; nothing deployed.
+- **Report:** `python -m evaluation.engineering_report`, checked by `evaluation/check_report.py`, which imports nothing from the project.
+
+## 2026-11-26 — Mission Control engagement path (Goal 1, uncommitted in `.local-lab/dev`)
+
+- **Built:** an Overview **Engagement path** (scope → saved capture → evidence → review → report draft) derived from the session, traffic and team-ledger reads, with one **Next** action, **Work awaiting review** (queued/active saved reviews, pending conflict candidates, findings awaiting a human decision, unsigned drafts) and **Recent evidence** (latest captures open their saved inspection). Unavailable, denied or other-engagement reads show as unknown with a refresh action, never as done. Event details link to the view holding the source record. The report preview became the exported `openReport` so the path opens a draft directly.
+- **Fixed:** an engagement without an application map could not open report drafts. Report reads called `application_map._load` with `create=True`; draft creation committed the empty placeholder row, and later previews and lists raised `KeyError: 'sealed'` (HTTP 500). Reports now read with `create=False`, and an existing empty placeholder loads as an empty map.
+- **Checks:** offline suite 1366/1366; `node tests/frontend_contracts.cjs` including the new `tests/mission_guide_contracts.mjs`; `tsc` and build; `git diff --check`. `integration/engagement_path_acceptance.py` (visible Chromium, disposable PostgreSQL, 0 provider or worker calls, build `a360f09549359493`): selected the engagement, Tab reached the next action in 3 presses and Enter followed it, imported the synthetic HAR, cataloged the capture from the next action, kept the engagement after reload, queued a review, and opened the draft (“Awaiting report sign-off”). It also followed an event to Tasks. No console errors or failed requests occurred, and the 390 px layout did not overflow.
+- **Fixture boundary:** running a saved review needs a model, so the acceptance writes the review completion and one observation to the disposable ledger as labelled fixtures; the draft is created through the public API.
+- **Not done:** draft creation is still only in the research workspace; the report markdown renders the scope as escaped JSON; not deployed.

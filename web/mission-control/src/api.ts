@@ -1,7 +1,8 @@
 export type Json = Record<string, unknown>
 export type SourceKey = 'sessions' | 'profile' | 'session' | 'run' | 'campaign' | 'campaignHistory' | 'budget' |
   'capabilities' | 'roster' | 'team' | 'operations' | 'research' | 'verification' | 'findings' |
-  'hosts' | 'appMap' | 'reports' | 'health' | 'ready' | 'providers' | 'toolRegistry' | 'toolRestrictions' | 'traffic'
+  'hosts' | 'appMap' | 'reports' | 'health' | 'ready' | 'providers' | 'toolRegistry' | 'toolRestrictions' | 'traffic' |
+  'policy' | 'readiness' | 'quotes' | 'program'
 export type DataState = 'loading' | 'available' | 'not_started' | 'stale' | 'unavailable' | 'denied'
 export type Slot = { state: DataState; value: Json | null; at?: number; issue?: string }
 
@@ -72,19 +73,45 @@ export const sources: Record<SourceKey, Definition> = {
   reports: { url: id => '/api/report/' + id + '/drafts', valid: list('report_drafts') },
   health: { url: () => '/api/health', valid: field('status'), global: true },
   ready: { url: () => '/api/ready', valid: value => typeof value.database === 'boolean', global: true, degraded: true },
-  providers: { url: () => '/api/v8/llm-status', valid: list('keys'), global: true }
+  providers: { url: () => '/api/v8/llm-status', valid: list('keys'), global: true },
+  policy: { url: id => '/api/engagements/' + id + '/policy', valid: value =>
+    value.schema === 'aria.policy.effective.v1' && list('operations')(value) && map('profile')(value) && map('model')(value) },
+  readiness: { url: id => '/api/sessions/' + id + '/tool-readiness', valid: value =>
+    list('capabilities')(value) && field('worker_status')(value) && map('lifecycle_summary')(value) },
+  quotes: { url: id => '/api/team/' + id + '/model-budget', valid: value => map('limits')(value) && map('configured_selection')(value) },
+  program: { url: id => '/api/programs/' + id + '/history', valid: value => list('history')(value) && map('policy')(value) &&
+    value.discovery_authorizes_testing === false }
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly requestId?: string) {
+  /** ``detail`` is the server's structured refusal (code, identifiers), when it sent one. */
+  constructor(readonly status: number, message: string, readonly requestId?: string, readonly detail?: Json | null) {
     super(message)
   }
+  get code(): string { return text(this.detail?.code) }
 }
 const errorLabels: Record<number, string> = {
   400: 'The server rejected the request.', 401: 'Sign-in expired.', 403: 'Access was denied.',
   404: 'The record was not found.', 409: 'The server declined the operation in its current state.',
   413: 'The upload is too large.', 415: 'The archive format is unsupported.',
   422: 'The server rejected the submitted fields.', 429: 'An enforced limit was reached.'
+}
+// The server's own reason, so a rejected change says what to fix. Only messages and field
+// paths are shown; submitted values echoed in validation errors are never displayed.
+function explain(detail: unknown): string | null {
+  const clip = (value: string) => value.length > 600 ? value.slice(0, 600) + '…' : value
+  if (typeof detail === 'string' && detail.trim()) return clip(detail)
+  const record = object(detail)
+  if (record && typeof record.message === 'string') return clip(record.message)
+  if (Array.isArray(detail)) {
+    const parts = detail.map(item => object(item)).filter((item): item is Json => Boolean(item) && typeof item!.msg === 'string')
+      .slice(0, 4).map(item => {
+        const where = Array.isArray(item.loc) ? item.loc.filter(part => !['body', 'profile'].includes(String(part))).join('.') : ''
+        return (where ? where + ': ' : '') + String(item.msg).replace(/^Value error, /, '')
+      })
+    if (parts.length) return clip(parts.join(' · '))
+  }
+  return null
 }
 export type Diagnostic = { path: string; status: number; duration: number; requestId?: string; handler?: number }
 export const diagnostics: Diagnostic[] = []
@@ -127,12 +154,13 @@ async function receive<T>(path: string, opts: Options, accept: string,
     if (response.status === 401) signIn()
     if (opts.absent && response.status === 404) return null
     if (!response.ok && !(opts.degraded && response.status === 503)) {
-      const detail = [403, 409].includes(response.status) ?
-        object(object(await response.json().catch(() => null))?.detail) : null
+      const raw = [400, 403, 409, 422].includes(response.status) ?
+        object(await response.json().catch(() => null))?.detail : null
+      const detail = object(raw)
       const message = response.status === 403 && detail?.code === 'capability_blocked' ? 'The owner blocked this capability for the engagement.' :
         response.status === 409 && detail?.code === 'har_integrity_invalid' ? 'Saved HAR capture failed integrity validation.' :
-        errorLabels[response.status] ?? 'The API is temporarily unavailable.'
-      throw new ApiError(response.status, message, requestId)
+        explain(raw) ?? errorLabels[response.status] ?? 'The API is temporarily unavailable.'
+      throw new ApiError(response.status, message, requestId, detail)
     }
     return await decode(response, requestId)
   } catch (error) {
@@ -179,8 +207,15 @@ export async function read(key: SourceKey, sid: string, signal?: AbortSignal): P
       key === 'budget' && rows(value.attempts).some(attempt => typeof attempt.session_id === 'string' && attempt.session_id !== sid))) {
     throw new ApiError(502, 'The API record did not match its expected schema.')
   }
-  return key === 'campaign' && value?.state === 'not_started' ? null : value
+  if (key === 'campaign' && value?.state === 'not_started') {
+    campaignAbsence.set(sid, value)       // views treat "no campaign" as absent; its declared controls are kept here
+    return null
+  }
+  if (key === 'campaign') campaignAbsence.delete(sid)
+  return value
 }
+/** The server's not-started campaign view (with its declared controls), per session. */
+export const campaignAbsence = new Map<string, Json>()
 
 type LedgerSource = 'team' | 'campaign'
 export type TimelineEvent = {

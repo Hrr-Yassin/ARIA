@@ -219,7 +219,9 @@ def _receipt_binding(attempt: dict) -> tuple[str, str, str]:
         raise HTTPException(409, {'code': 'model_provider_generation_missing',
                                   'message': 'The original attempt has no valid OpenRouter generation ID'})
     model = attempt.get('model')
-    if not isinstance(model, str) or not model or ref.get('model') != model:
+    from llm.openrouter_routing import model_aliases
+    tariff = attempt.get('tariff') if isinstance(attempt.get('tariff'), dict) else None
+    if not isinstance(model, str) or not model or ref.get('model') not in model_aliases(model, tariff):
         raise HTTPException(409, 'The generation and attempt models do not match')
     key_id = attempt.get('provider_key_id')
     if not isinstance(key_id, str) or not 1 <= len(key_id) <= 36:
@@ -252,6 +254,7 @@ class ModelAccounting:
                     checked_quote(metadata, tariff)
             metadata['model_limits'] = limits.model_dump()
             metadata['model_budget_approved_at'] = datetime.now(timezone.utc).isoformat()
+            metadata['model_budget_source'] = 'owner'   # tariffs now change only with owner approval
             session.metadata_ = metadata  # Counters and reservations are retained.
             db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='model_limits',
                                human_involved=True, metadata_=limits.model_dump()))
@@ -551,7 +554,9 @@ class ModelAccounting:
                                           'message': 'The original OpenRouter key is unavailable'}) from None
         # Provider metadata reads run outside the transaction. The write path
         # rechecks this binding and the unsettled state under the engagement lock.
-        return binding, await fetch_generation_usage(credential, generation_id, model)
+        from llm.openrouter_routing import model_aliases
+        tariff = row.metadata_.get('tariff') if isinstance(row.metadata_.get('tariff'), dict) else None
+        return binding, await fetch_generation_usage(credential, generation_id, model, model_aliases(model, tariff))
 
     async def reconcile_unknown(self, sid: str, owner: str, attempt_id: str, reason: str,
                                 evidence: dict | None = None, *,

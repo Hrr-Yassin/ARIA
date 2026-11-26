@@ -719,6 +719,11 @@ function handleAutoEvent(ev) {
       refreshKB();
       break;
 
+    case 'mapping_candidates':
+      // Unverified by contract: shown in the log, never announced as a success.
+      renderAutoLine({...ev, type: 'auto_activity'});
+      break;
+
     case 'auto_complete':
       renderAutoLine({...ev, type: 'auto_activity', status: ev.status || 'done',
                        action: ev.action || 'Autonomous cycle complete'});

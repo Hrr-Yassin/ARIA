@@ -75,6 +75,8 @@ vm.createContext(context);
  assert.equal(elements.get('max-steps').value,2);
  assert.equal(elements.get('max-steps-value').textContent,2);
  assert.equal(elements.get('auto-label').textContent,'AUTONOMOUS — BLOCKED','Restored blocked run remains visibly labeled');
+ h.handleAutoEvent({type:'mapping_candidates',status:'done',action:'1 unverified candidate(s) <img src=x> proposed for research'});
+ assert(elements.get('auto-log-lines').children.some(n=>n.children.some(c=>c.textContent.includes('unverified candidate(s) <img src=x>'))),'Candidates appear in the activity log as inert text');
  h.state.autoRunStatus='';h.state.autoActive=true;h.handleAutoEvent({type:'auto_complete',status:'completed',action:'done'});
  assert.equal(elements.get('auto-label').textContent,'BOUNDED OBJECTIVE — COMPLETE','Bounded completion is distinguished from the mission');
  h.handleAutoEvent({type:'auto_complete',action:'Status omitted'});
@@ -173,3 +175,9 @@ vm.createContext(context);
  assert.equal(h.state.autoReconciling,false,'Reconciliation finishes without leaving a stuck flag');
  console.log('Frontend contracts, plan rendering, approval/rejection and socket authentication passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+// Mission Control engagement path: the pure derivation runs under Node's TypeScript stripping.
+{
+ const run=require('child_process').spawnSync(process.execPath,['--experimental-strip-types','--no-warnings','tests/mission_guide_contracts.mjs'],{encoding:'utf8'});
+ process.stdout.write(run.stdout);process.stderr.write(run.stderr);
+ if(run.status!==0)process.exitCode=1;
+}

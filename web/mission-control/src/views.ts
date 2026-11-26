@@ -10,10 +10,10 @@ type ReplayWindow = { records: TimelineEvent[]; capturedAt: number; campaignId: 
 
 export type Filters = { sessionQuery: string; sessionState: string; sessionDate: string; role: string; run: string;
   task: string; taskState: string; taskLayout: string; findingState: string; findingQuery: string; eventQuery: string; eventSource: string; replay: ReplayWindow | null; replayIndex: number;
-  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string }
+  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string; decision: string }
 export const defaultFilters = (): Filters => ({ sessionQuery: '', sessionState: '', sessionDate: '', role: '', run: '',
   task: '', taskState: '', taskLayout: 'table', findingState: '', findingQuery: '', eventQuery: '', eventSource: '', replay: null, replayIndex: 0, renderer: 'canvas',
-  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '' })
+  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '', decision: '' })
 
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort()
 function filterText(label: string, value: string, key: string, update: (value: string) => void) {
@@ -542,7 +542,37 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
       ] : [empty('No recorded tasks match these filters.')]),
     ], queued.length ? selectReviews : undefined)]
   }
+  const topologyRoot = el('div', 'topology')
+  topologyRoot.setAttribute('aria-describedby', 'topology-legend')
+  if (ledger) lazy(topologyRoot, async () => {
+    const module = await import('./topology')
+    if (!topologyRoot.isConnected) return
+    const topology = module.deriveTopology(tasks, roster)
+    const motion = store.preferences.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    return module.mountTopology(topologyRoot, topology, { motion, inspect: role => {
+      const summary = topology.roles.find(item => item.role === role)
+      if (!summary) return
+      const links = topology.links.filter(link => link.source === role || link.target === role)
+      detail(summary.label, [
+        el('div', 'status-pair', badge(summary.state, human(summary.state)),
+          badge(summary.registered ? 'available' : 'unavailable', summary.registered ? 'Registered role' : 'Not registered')),
+        fields(Object.entries(summary.counts).map(([state, total]) => [human(state), String(total)] as [string, string])),
+        el('h3', '', 'Recorded handoffs'),
+        links.length ? fields(links.map(link => [(link.source === role ? 'To ' + human(link.target) : 'From ' + human(link.source)),
+          human(link.kind) + ' · ' + link.count + (link.active ? ' · consuming task running' : '')] as [string, string])) :
+          empty('No recorded handoff for this role.'),
+        el('h3', '', 'Tasks'),
+        summary.tasks.length ? el('div', 'stack', ...summary.tasks.slice(0, 30).map(task => recordButton(taskTitle(task),
+          text(task.reason, date(task.created_at)), task.state, () => inspectTask(task)))) : empty('No task assigned to this role.')])
+    } })
+  })
   return [
+    ...(mode === 'agents' ? [card('Live agent topology', [
+      ledger ? topologyRoot : (status(store.slot('team')) ?? empty('Loading the team ledger…')),
+      Object.assign(el('p', 'subtle topology-legend', 'Ring segments show each role\'s tasks by state. Arrows from the coordinator are assignments; ' +
+        'curved arrows are dependency handoffs between roles; dotted curves join roles citing the same evidence. ' +
+        'A pulsing halo or flowing edge means a task is running now.'), { id: 'topology-legend' })
+    ], { id: 'live-topology' })] : []),
     card('Recorded orchestration', [
       el('div', 'filter-grid',
         filterSelect('Agent', unique([...roster.map(row => text(row.id)), ...tasks.map(task => text(task.owner_role))]), filters.role,
@@ -612,11 +642,13 @@ export function operations(store: MissionStore, detail: Detail) {
   const command = (row: Json) => detail('Recorded command', [recordFields(row,
     ['tool', 'state', 'duration_ms', 'agent', ...(advanced ? ['id'] : [])]),
     fields([['Recorded', date(row.timestamp)], ['Sanitized output', row.http_status ? 'HTTP status ' + String(row.http_status) : 'No public output recorded']])])
-  const action = (method: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject', id?: string) => {
+  const action = (method: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject' | 'restart', id?: string) => {
     const sid = store.sid
-    const title = { pause: 'Pause campaign', resume: 'Resume campaign', cancel: 'Cancel campaign', stop: 'Stop bounded run', reject: 'Reject proposal' }[method]
+    const title = { pause: 'Pause campaign', resume: 'Resume campaign', cancel: 'Cancel campaign', stop: 'Stop bounded run', reject: 'Reject proposal',
+      restart: 'Restart campaign' }[method]
     detail(title, [el('p', '', method === 'reject' ? 'Reject this pending proposal for the selected session?' :
       method === 'resume' ? 'Resume this existing campaign? The server may schedule execution under the existing scope, approval and budget limits.' :
+        method === 'restart' ? 'Start a new campaign with the previous goal and limits? The current scope, profile and budget are bound afresh.' :
         'Send this containment request for the selected session? Server records will show the resulting state.'),
       button(title, () => {
         document.querySelector<HTMLDialogElement>('#inspector')?.close()
@@ -625,15 +657,13 @@ export function operations(store: MissionStore, detail: Detail) {
       }, 'button danger')], true)
   }
   const controls = el('div', 'toolbar')
-  if (store.slot('campaign').state === 'available' && campaignState === 'paused') {
-    controls.append(button('Resume campaign', () => action('resume')))
-  }
-  if (store.slot('campaign').state === 'available' && ['scheduled', 'starting', 'running'].includes(campaignState)) {
-    controls.append(button('Pause campaign', () => action('pause')))
-  }
-  if (store.slot('campaign').state === 'available' && ['scheduled', 'starting', 'running', 'pausing', 'paused'].includes(campaignState)) {
-    controls.append(button('Cancel campaign', () => action('cancel'), 'button danger'))
-  }
+  // The server declares which controls its supervisor accepts in the current state.
+  const declared = object(campaign?.controls)
+  const offered = (name: string) => store.slot('campaign').state === 'available' && object(declared?.[name])?.allowed === true
+  if (offered('resume')) controls.append(button('Resume campaign', () => action('resume')))
+  if (offered('pause')) controls.append(button('Pause campaign', () => action('pause')))
+  if (offered('cancel')) controls.append(button('Cancel campaign', () => action('cancel'), 'button danger'))
+  if (offered('restart')) controls.append(button('Restart campaign', () => action('restart')))
   if (store.slot('run').state === 'available' && store.slot('campaign').state === 'not_started' && run?.active === true) {
     controls.append(button('Stop bounded run', () => action('stop'), 'button danger'))
   }
@@ -741,7 +771,7 @@ function eventGraph(events: TimelineEvent[], root: HTMLElement, store: MissionSt
   })
 }
 
-export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void) {
+export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void, go?: Go) {
   const advanced = store.preferences.mode === 'advanced'
   const archived = store.campaignSnapshot
   const operations = store.value('operations')
@@ -869,7 +899,7 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
     (display.length === 1 ? 'record' : 'records') + '. Each campaign ring holds up to 50 events.'))
   if (display.length) {
     const list = windowed(display, event => recordButton(human(event.kind), event.stage + ' · ' + date(event.timestamp) +
-      ' · ' + human(event.source), event.state, () => eventDetail(event, detail, advanced)), 'Event timeline')
+      ' · ' + human(event.source), event.state, () => eventDetail(event, detail, advanced, go)), 'Event timeline')
     list.dataset.scroll = 'timeline'
     options.push(list)
   } else if (knownWindow) options.push(empty(all.length ? 'No events match the current filters.' : 'No events recorded in the current response.'))
@@ -892,7 +922,7 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
       lazy(plot, async () => {
         const module = await import('./density')
         if (plot.isConnected) return module.mountDensity(plot, display, filters.renderer === 'gpu',
-          index => eventDetail(display[index], detail, advanced))
+          index => eventDetail(display[index], detail, advanced, go))
       })
       result.push(card('Activity density', [plot], { action: labelControl('Renderer', picker) }))
       const graph = el('div', 'viz', empty('Preparing event relationships…'))
@@ -901,6 +931,67 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
     }
   }
   return result
+}
+
+/** Preview a saved report draft; signed drafts offer the verified ZIP. */
+export async function openReport(store: MissionStore, detail: Detail, row: Json) {
+  const id = text(row.id)
+  if (!id) return
+  const signal = store.signal
+  const sid = store.sid
+  if (!sid) return
+  const body = el('div', 'stack', empty('Loading report preview…'))
+  detail(text(row.title, 'Report preview'), [body])
+  try {
+    const path = '/api/report/' + encodeURIComponent(sid) + '/drafts/' + encodeURIComponent(id)
+    const result = await request(path + '/preview', { signal })
+    if (!body.isConnected) return
+    const files = Object.entries(object(result?.files) ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    const sections: Node[] = files.length ? files.map(([filename, contents]) => {
+      const panel = el('details', 'report-file', el('summary', '', filename), el('pre', '', contents.slice(0, 100000)))
+      panel.open = filename === 'report.md'
+      return panel
+    }) : [empty('No text preview recorded for this report.')]
+    const report = object(result?.report)
+    const signoff = object(result?.signoff)
+    const digest = text(report?.package_sha256)
+    if (result?.signed === true) {
+      if (/^[a-f0-9]{64}$/.test(digest) && signoff?.package_sha256 === digest
+          && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+        const message = el('p', 'subtle')
+        message.setAttribute('role', 'status')
+        const download = button('Download signed ZIP', async () => {
+          download.disabled = true
+          message.textContent = 'Preparing archive…'
+          try {
+            const archive = await signedReportArchive(path + '/export', digest, signal)
+            if (!archive || !body.isConnected || signal.aborted) return
+            const url = URL.createObjectURL(archive)
+            const anchor = link('', url)
+            anchor.download = 'aria-report-' + id + '.zip'
+            anchor.hidden = true
+            document.body.append(anchor)
+            anchor.click()
+            anchor.remove()
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+            message.textContent = 'Download requested.'
+          } catch (error) {
+            if (!signal.aborted) message.textContent = error instanceof Error ? error.message : 'The report could not be downloaded.'
+          } finally {
+            download.disabled = false
+          }
+        }, 'button primary')
+        sections.unshift(fields([['Signed package digest', digest]]), download, message)
+      } else {
+        sections.unshift(empty('The signed package digest is unavailable.'))
+      }
+    } else if (result?.signed === false) {
+      sections.unshift(badge('draft', 'Awaiting report sign-off'))
+    }
+    body.replaceChildren(...sections)
+  } catch (error) {
+    if (!signal.aborted) body.replaceChildren(empty(error instanceof Error ? error.message : 'Report preview unavailable.'))
+  }
 }
 
 export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void) {
@@ -1012,63 +1103,7 @@ export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, f
       ...(verification && text(row.id) ? [findingHistory(store, text(row.id), evidence, inspectEvidence)] : []),
       ...(disposition ? [disposition] : [])])
   }
-  async function inspectReport(row: Json) {
-    const id = text(row.id)
-    if (!id) return
-    const signal = store.signal
-    const body = el('div', 'stack', empty('Loading report preview…'))
-    detail(text(row.title, 'Report preview'), [body])
-    try {
-      const path = '/api/report/' + encodeURIComponent(store.sid) + '/drafts/' + encodeURIComponent(id)
-      const result = await request(path + '/preview', { signal })
-      if (!body.isConnected) return
-      const files = Object.entries(object(result?.files) ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-      const sections: Node[] = files.length ? files.map(([filename, contents]) => {
-        const panel = el('details', 'report-file', el('summary', '', filename), el('pre', '', contents.slice(0, 100000)))
-        panel.open = filename === 'report.md'
-        return panel
-      }) : [empty('No text preview recorded for this report.')]
-      const report = object(result?.report)
-      const signoff = object(result?.signoff)
-      const digest = text(report?.package_sha256)
-      if (result?.signed === true) {
-        if (/^[a-f0-9]{64}$/.test(digest) && signoff?.package_sha256 === digest
-            && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
-          const message = el('p', 'subtle')
-          message.setAttribute('role', 'status')
-          const download = button('Download signed ZIP', async () => {
-            download.disabled = true
-            message.textContent = 'Preparing archive…'
-            try {
-              const archive = await signedReportArchive(path + '/export', digest, signal)
-              if (!archive || !body.isConnected || signal.aborted) return
-              const url = URL.createObjectURL(archive)
-              const anchor = link('', url)
-              anchor.download = 'aria-report-' + id + '.zip'
-              anchor.hidden = true
-              document.body.append(anchor)
-              anchor.click()
-              anchor.remove()
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-              message.textContent = 'Download requested.'
-            } catch (error) {
-              if (!signal.aborted) message.textContent = error instanceof Error ? error.message : 'The report could not be downloaded.'
-            } finally {
-              download.disabled = false
-            }
-          }, 'button primary')
-          sections.unshift(fields([['Signed package digest', digest]]), download, message)
-        } else {
-          sections.unshift(empty('The signed package digest is unavailable.'))
-        }
-      } else if (result?.signed === false) {
-        sections.unshift(badge('draft', 'Awaiting report sign-off'))
-      }
-      body.replaceChildren(...sections)
-    } catch (error) {
-      if (!signal.aborted) body.replaceChildren(empty(error instanceof Error ? error.message : 'Report preview unavailable.'))
-    }
-  }
+  const inspectReport = (row: Json) => openReport(store, detail, row)
   const hosts = rows(store.value('hosts')?.hosts)
   const graph = el('div', 'viz', empty('Preparing host and service graph…'))
   if (advanced && hosts.length) {

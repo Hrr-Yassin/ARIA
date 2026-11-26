@@ -108,10 +108,8 @@ class PreparedReview:
         require(wire['messages'] == [{'role': 'system', 'content': self.system},
                                      {'role': 'user', 'content': self.prompt}])
         validate_review_json(wire['messages'][1]['content'], wrapped=True)
-        require(bool(tariff) and wire['provider'] == {
-            'allow_fallbacks': False, 'require_parameters': True, 'only': [tariff['endpoint']],
-            'max_price': {'prompt': float(tariff['input_usd_per_million']),
-                          'completion': float(tariff['output_usd_per_million'])}})
+        from llm.openrouter_routing import provider_preferences
+        require(bool(tariff) and wire['provider'] == provider_preferences(tariff))
         return raw
 
 

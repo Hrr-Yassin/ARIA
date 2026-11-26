@@ -17,6 +17,7 @@ from config.settings import settings
 from memory.database_models import DecisionLog, PentestSession, async_session
 
 TERMINAL = {'succeeded', 'failed', 'cancelled'}
+MAX_ACTIVE_JOBS = 5          # concurrent unfinished worker jobs per engagement
 STATES = TERMINAL | {'prepared', 'dispatching', 'queued', 'running', 'cancel_requested', 'unknown'}
 log = structlog.get_logger(__name__)
 
@@ -89,6 +90,11 @@ def saved_source_review(record: dict) -> dict | None:
     return summary
 
 
+# An orphaned job is settled only this long after its own deadline, when no live request can still drive it.
+ORPHAN_GRACE_SECONDS = 60
+RECONCILE_SECONDS = 15
+
+
 class SQLJobStore:
     @staticmethod
     def key(job_id):
@@ -101,7 +107,7 @@ class SQLJobStore:
                 raise HTTPException(409, 'Engagement execution is fenced')
             active = (await db.execute(select(DecisionLog).where(DecisionLog.session_id == job['session_id'],
                 DecisionLog.decision_type == 'worker_job', DecisionLog.metadata_['state'].as_string().not_in(TERMINAL)))).scalars().all()
-            if len(active) >= 5 or any(r.metadata_['state'] in {'unknown', 'cancel_requested'} or r.metadata_.get('cancel_requested') for r in active):
+            if len(active) >= MAX_ACTIVE_JOBS or any(r.metadata_['state'] in {'unknown', 'cancel_requested'} or r.metadata_.get('cancel_requested') for r in active):
                 raise HTTPException(409, 'Engagement has active or unresolved worker jobs')
             policy = (session.scope or {}).get('program_policy')
             if policy:
@@ -196,6 +202,14 @@ class SQLJobStore:
             if session_id is not None:
                 query = query.where(DecisionLog.session_id == session_id)
             rows = (await db.execute(query)).scalars().all()
+            return [dict(row.metadata_) for row in rows]
+
+    async def unsettled(self):
+        """Jobs of every engagement that have no terminal state."""
+        async with async_session() as db:
+            rows = (await db.execute(select(DecisionLog).where(
+                DecisionLog.decision_type == 'worker_job',
+                DecisionLog.metadata_['state'].as_string().not_in(TERMINAL)))).scalars().all()
             return [dict(row.metadata_) for row in rows]
 
     async def summary(self, session_id=None):
@@ -318,6 +332,7 @@ class WorkerJobs:
         self.client = client or WorkerClient()
         self.context_loader = context_loader
         self._cleanup_tasks = set()
+        self.recheck = True  # Whether some job may still need its outcome settled.
 
     async def _authorize(self, user_id, session_id):
         if self.context_loader:
@@ -455,7 +470,48 @@ class WorkerJobs:
         jobs = await self.store.list()
         return [await self.cancel_job(j) for j in jobs if j['state'] not in TERMINAL]
 
+    async def reconcile(self) -> int:
+        """Settle jobs of unknown outcome once their worker answers again; returns how many remain open.
+
+        The same operation as startup recovery, which a worker that returns later would miss: it
+        cancels, or reads the outcome the worker recorded. It never submits, and a job that a live
+        request is still driving is left alone.
+        """
+        now, remaining = time.time(), 0
+        for job in await self.store.unsettled():
+            if job['endpoint'] != settings.KALI_AGENT_URL or job.get('protocol') == 'legacy-execute':
+                continue  # This worker cannot answer for it; the owner decides.
+            orphaned = now > float(job.get('deadline') or now) + ORPHAN_GRACE_SECONDS
+            if job['state'] not in {'unknown', 'cancel_requested'} and not orphaned:
+                remaining += 1
+                continue
+            if job['state'] != 'prepared':
+                await self.client.capabilities()  # While the worker is away this raises before any write.
+            current = await self.cancel_job(job)
+            remaining += current['state'] not in TERMINAL
+            log.info('worker_job_reconciled', job_id=job['job_id'], session_id=job['session_id'], state=current['state'])
+        return remaining
+
+    async def reconcile_loop(self, interval: float = RECONCILE_SECONDS) -> None:
+        while True:
+            await asyncio.sleep(interval)
+            if not self.recheck:
+                continue
+            self.recheck = False
+            try:
+                self.recheck = await self.reconcile() > 0 or self.recheck
+            except Exception as exc:  # noqa: BLE001 - the worker or storage is still away.
+                self.recheck = True
+                log.warning('worker_reconciliation_pending', error_type=type(exc).__name__)
+
     async def execute(self, job_id, user_id, session_id, command, timeout, authorization_check=None):
+        try:
+            return await self._execute(job_id, user_id, session_id, command, timeout, authorization_check)
+        except BaseException:
+            self.recheck = True
+            raise
+
+    async def _execute(self, job_id, user_id, session_id, command, timeout, authorization_check=None):
         if command.startswith('aria-tool ') and authorization_check is None:
             raise HTTPException(403, 'Typed adapters require command-bound authorization')
         if authorization_check is not None:
@@ -565,10 +621,13 @@ class WorkerJobs:
             raise
         except httpx.HTTPStatusError as exc:
             current = await self.store.get(job_id)
+            undispatched = bool(current) and current['state'] == 'prepared'
             if current and current['state'] not in TERMINAL:
-                await self.cancel_job(current)
+                current = await self.cancel_job(current)
             if exc.response.status_code in {429, 503} and job['scope'].get('program_policy'):
                 await self.store.update(job_id, {'overloaded': True})
+            if undispatched and current['state'] == 'cancelled' and exc.response.status_code in {502, 503, 504}:
+                raise HTTPException(503, 'Worker is unavailable; nothing was dispatched') from None
             if exc.response.status_code == 403:
                 raise HTTPException(403, 'Worker rejected this command: check supported flags and engagement IP/port scope') from None
             raise HTTPException(502, 'Worker returned HTTP ' + str(exc.response.status_code)) from None
@@ -579,8 +638,12 @@ class WorkerJobs:
             raise
         except Exception:
             current = await self.store.get(job_id)
+            undispatched = bool(current) and current['state'] == 'prepared'
             if current and current['state'] not in TERMINAL:
-                await self.cancel_job(current)
+                current = await self.cancel_job(current)
+            if undispatched and current['state'] == 'cancelled':
+                # A prepared job can no longer be dispatched, so its outcome is certain.
+                raise HTTPException(503, 'Worker is unavailable; nothing was dispatched') from None
             import structlog
             structlog.get_logger(__name__).exception(
                 'worker job transport failed', job_id=job_id,

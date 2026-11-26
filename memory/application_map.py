@@ -647,6 +647,9 @@ class ApplicationMap:
                               decision_type='application_map_private', metadata_={})
             state = fresh()
             db.add(row)
+        elif row.metadata_ == {}:
+            # An empty placeholder: earlier builds committed it when a report read found no map.
+            state = fresh()
         else:
             state = unseal(row.metadata_['sealed'])
         session.metadata_ = {**(getattr(session, 'metadata_', None) or {}), 'application_mapping': True}

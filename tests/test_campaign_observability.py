@@ -547,8 +547,12 @@ class CampaignMonitoringApiTests(OfflineCase):
                    AsyncMock(return_value=None)):
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {
+            body = response.json()
+            controls = body.pop("controls")
+            self.assertEqual(body, {
                 "schema": "aria.campaign.health.v1", "session_id": "engagement", "state": "not_started"})
+            # Only starting a campaign is offered when none exists.
+            self.assertEqual({name for name, control in controls.items() if control["allowed"]}, {"start"})
         for session, status in ((None, 404), (self._session("another-owner"), 403)):
             with patch("api.session_access.session_manager.get_session", AsyncMock(return_value=session)):
                 self.assertEqual((await self.client.get(path)).status_code, status)

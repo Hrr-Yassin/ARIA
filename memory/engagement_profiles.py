@@ -15,17 +15,46 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Annotated, Any, ClassVar, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProfileKind = Literal['private_lab', 'ctf', 'authorized_pentest', 'bug_bounty']
 ApprovalLevel = Literal['red_only', 'sensitive', 'all']
+Intensity = Literal['passive', 'standard', 'aggressive']
 _RANK = {'red_only': 0, 'sensitive': 1, 'all': 2}
 _LEGACY_TOOLS = {'curl', 'nmap', 'aria-http', 'searchsploit'}
 _HOST = re.compile(r'^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
 _LAB_SUFFIXES = ('.test', '.lab', '.internal', '.invalid', '.localhost', '.example', '.local')
+# Operation classes, from least to most intrusive. Unknown capabilities are 'exploit'.
+_OBSERVE = {'curl', 'aria-http', 'searchsploit', 'httpx.http.probe.v1', 'playwright.browser.observe.v1',
+            'zap.http.passive.v1', 'subfinder.domain.passive.v1', 'semgrep.source.scan.v1'}
+_DISCOVER = {'nmap', 'nmap.tcp.connect.v1', 'katana.http.crawl.v1', 'nuclei.http.observe.v1', 'ffuf.http.paths.v1'}
+_CLASS_RANK = {'observe': 0, 'discover': 1, 'exploit': 2}
+# Server-owned meaning of each testing intensity. ``kinds`` lists the profiles that may select it:
+# aggressive testing is only offered for isolated environments the owner controls.
+INTENSITY: dict[str, dict[str, Any]] = {
+    'passive': {'label': 'Passive', 'max_class': 'observe', 'max_operations_per_hour': 30, 'max_timeout_seconds': 60,
+                'kinds': ('private_lab', 'ctf', 'authorized_pentest', 'bug_bounty'),
+                'summary': 'Observation only: HTTP requests, browser observation, passive analysis. No scanning.'},
+    'standard': {'label': 'Standard', 'max_class': 'discover', 'max_operations_per_hour': 120, 'max_timeout_seconds': 120,
+                 'kinds': ('private_lab', 'ctf', 'authorized_pentest', 'bug_bounty'),
+                 'summary': 'Adds bounded discovery: TCP connect scans, crawling, path and template checks.'},
+    'aggressive': {'label': 'Aggressive', 'max_class': 'exploit', 'max_operations_per_hour': 600, 'max_timeout_seconds': 300,
+                   'kinds': ('private_lab', 'ctf'),
+                   'summary': 'Adds exploitation-class tools (for example sqlmap) at higher rates. Isolated Lab and CTF only.'},
+}
+
+
+def operation_class(capability: str, risk: str = 'orange') -> str:
+    if risk == 'red' and capability not in _DISCOVER:
+        return 'exploit'
+    if capability in _OBSERVE:
+        return 'observe'
+    return 'discover' if capability in _DISCOVER else 'exploit'
+
+
 Text = Annotated[str, Field(min_length=1, max_length=4000)]
 Statement = Annotated[str, Field(min_length=20, max_length=8000)]
 
@@ -97,6 +126,7 @@ class ProfileBase(Strict):
     limits: Limits = Field(default_factory=Limits)
     retention_days: int = Field(default=30, ge=1, le=365)
     model_sharing: Literal['deny', 'redacted_metadata'] = 'deny'
+    intensity: Intensity = 'standard'
 
     @field_validator('targets', 'exclusions')
     @classmethod
@@ -129,6 +159,13 @@ class ProfileBase(Strict):
         missing = [name for name in self.REQUIRES_VALIDITY if getattr(self, name) is None]
         if missing:
             raise ValueError(f'{kind} requires {", ".join(missing)}')
+        level = INTENSITY[self.intensity]
+        if kind != 'profile' and kind not in level['kinds']:
+            raise ValueError(f'{level["label"]} intensity is only available for isolated Lab and CTF profiles')
+        if (self.limits.max_operations_per_hour > level['max_operations_per_hour']
+                or self.limits.max_timeout_seconds > level['max_timeout_seconds']):
+            raise ValueError(f'{level["label"]} intensity allows at most {level["max_operations_per_hour"]} operations '
+                             f'per hour and {level["max_timeout_seconds"]} s per operation')
         for stamp in (self.valid_from, self.valid_until):
             if stamp is not None and stamp.tzinfo is None:
                 raise ValueError('Validity timestamps must include a timezone')
@@ -201,6 +238,100 @@ class ProfileUpdate(Strict):
     profile: Profile
 
 
+# ── Default security profiles per mode (starting points; the owner still declares assets) ──
+
+# Owner-chosen default spending for a newly profiled Lab or CTF engagement. It is applied only when the
+# engagement has no model budget yet: an existing budget is never raised or replaced.
+DEFAULT_MODEL_BUDGET = {'max_calls': 250, 'max_tokens': 5_000_000, 'max_cost_microusd': 1_000_000}
+DEFAULT_BUDGET_KINDS = frozenset({'private_lab', 'ctf'})
+_PRESET = {
+    'private_lab': {'label': 'Lab', 'intensity': 'standard', 'approval': 'red_only', 'model_sharing': 'redacted_metadata',
+                    'retention_days': 30, 'validity_days': None,
+                    'why': 'Isolated environment you own: discovery runs without per-operation approval; red-risk '
+                           'operations still wait for you. Model analysis sees redacted metadata only.'},
+    'ctf': {'label': 'CTF', 'intensity': 'standard', 'approval': 'red_only', 'model_sharing': 'redacted_metadata',
+            'retention_days': 30, 'validity_days': 7,
+            'why': 'Event-bounded challenge: same autonomy as Lab, expiring with the event window you set.'},
+    'authorized_pentest': {'label': 'Pentest', 'intensity': 'standard', 'approval': 'sensitive', 'model_sharing': 'deny',
+                           'retention_days': 90, 'validity_days': 14,
+                           'why': 'Client systems under a signed authorization: every intrusive (orange or red) '
+                                  'operation needs your approval; no client data is shared with model providers.'},
+    'bug_bounty': {'label': 'Bug Bounty', 'intensity': 'passive', 'approval': 'sensitive', 'model_sharing': 'deny',
+                   'retention_days': 90, 'validity_days': None,
+                   'why': 'Third-party program: single-request HTTP within the active program policy, observation '
+                          'intensity, approval for anything intrusive, and no provider sharing by default.'},
+}
+# Fields the owner must still provide; presets never invent authorization documentation.
+_DOCUMENTATION = {
+    'private_lab': {'inventory': [], 'ownership_statement': '', 'isolation': {'network_isolated': True, 'description': ''}},
+    'ctf': {'challenge_name': '', 'challenge_scope': '', 'rules_text': '', 'rules_source': ''},
+    'authorized_pentest': {'exclusions': [], 'authorization_reference': '', 'authorized_by': '',
+                           'authorization_document_sha256': '', 'rules_of_engagement': '', 'exclusions_reviewed': True},
+    'bug_bounty': {'exclusions': [], 'program_snapshot_id': '', 'testing_restrictions': '', 'exclusions_reviewed': True},
+}
+
+
+SESSION_DEFAULT_LIMITS = {'max_calls': 100, 'max_tokens': 100_000, 'max_cost_microusd': 500_000, 'tariffs': []}
+
+
+def untouched_default_budget(metadata: dict[str, Any]) -> bool:
+    """True when the engagement has no owner-chosen budget and has not used any model call yet."""
+    usage = metadata.get('model_usage')
+    if isinstance(usage, dict) and any(usage.get(field) for field in ('calls', 'reserved_tokens', 'reserved_cost_microusd')):
+        return False
+    limits = metadata.get('model_limits')
+    if limits is None:
+        return True
+    if metadata.get('model_budget_source') == 'session_default':
+        return True
+    # Engagements created before the source marker: the creation default, never approved by the owner.
+    return not metadata.get('model_budget_approved_at') and limits == SESSION_DEFAULT_LIMITS
+
+
+def preset_capabilities(kind: str, intensity: str) -> list[str]:
+    if kind == 'bug_bounty':
+        # Typed multi-request adapters are unavailable under a program policy; bounty runs single HTTP requests.
+        return ['aria-http', 'curl']
+    ceiling = _CLASS_RANK[INTENSITY[intensity]['max_class']]
+    return sorted(c for c in known_capabilities() if _CLASS_RANK[operation_class(c)] <= ceiling
+                  and c != 'subfinder.domain.passive.v1')       # third-party egress stays an explicit owner choice
+
+
+def preset(kind: str, intensity: str | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """Editable default profile for a mode at an intensity; validation happens only on save."""
+    base = _PRESET[kind]
+    intensity = intensity or base['intensity']
+    if intensity not in INTENSITY or kind not in INTENSITY[intensity]['kinds']:
+        raise ValueError('Intensity is not available for this profile kind')
+    level = INTENSITY[intensity]
+    now = now or datetime.now(timezone.utc)
+    profile: dict[str, Any] = {
+        'kind': kind, 'targets': [], 'ports': [], 'permitted_capabilities': preset_capabilities(kind, intensity),
+        'prohibited_capabilities': [], 'approval': base['approval'], 'intensity': intensity,
+        'limits': {'max_operations_per_hour': level['max_operations_per_hour'],
+                   'max_timeout_seconds': level['max_timeout_seconds']},
+        'retention_days': base['retention_days'], 'model_sharing': base['model_sharing'],
+        **_DOCUMENTATION[kind]}
+    if base['validity_days']:
+        if kind == 'authorized_pentest':
+            profile['valid_from'] = now.isoformat()
+        profile['valid_until'] = (now + timedelta(days=base['validity_days'])).isoformat()
+    return profile
+
+
+def presets() -> dict[str, Any]:
+    return {'modes': {kind: {'label': spec['label'], 'why': spec['why'], 'default_intensity': spec['intensity'],
+                             'intensities': [name for name, level in INTENSITY.items() if kind in level['kinds']],
+                             'default_model_budget': DEFAULT_MODEL_BUDGET if kind in DEFAULT_BUDGET_KINDS else None,
+                             'profiles': {name: preset(kind, name) for name, level in INTENSITY.items()
+                                          if kind in level['kinds']}}
+                      for kind, spec in _PRESET.items()},
+            'intensities': {name: {key: value for key, value in level.items() if key != 'kinds'}
+                            | {'kinds': list(level['kinds'])} for name, level in INTENSITY.items()},
+            'capability_classes': {capability: operation_class(capability) for capability in sorted(known_capabilities())},
+            'class_order': list(_CLASS_RANK)}
+
+
 # ── Evaluation (pure; enforced by ExecutionAuthorization) ───────────────────
 
 class ProfileDenied(ValueError):
@@ -245,14 +376,36 @@ def check_operation(scope: dict[str, Any], command: str, tool: str, risk: str,
         if scope.get('profile_required'):
             raise ProfileDenied('profile_required', 'Configure an authorization profile before any execution')
         return None                     # legacy engagement created before profiles: unchanged scope rules
+    if profile.get('integrity') != 'valid':
+        raise ProfileDenied('profile_invalid', 'The stored authorization profile failed validation')
+    return check_capability(scope, capability_of(command, tool), risk, now)
+
+
+def check_capability(scope: dict[str, Any], capability: str, risk: str,
+                     now: datetime | None = None) -> dict[str, Any] | None:
+    """The profile rules for one capability at one risk: the single evaluation behind enforcement.
+
+    ``check_operation`` (enforcement) and ``memory.policy_service`` (explanations) both call this,
+    so an explanation cannot disagree with what ExecutionAuthorization enforces.
+    """
+    profile = stored_profile(scope)
+    if profile is None:
+        if scope.get('profile_required'):
+            raise ProfileDenied('profile_required', 'Configure an authorization profile before any execution')
+        return None
     now = now or datetime.now(timezone.utc)
     if profile.get('integrity') != 'valid':
         raise ProfileDenied('profile_invalid', 'The stored authorization profile failed validation')
-    capability = capability_of(command, tool)
     if capability in profile.get('prohibited_capabilities', []):
         raise ProfileDenied('capability_prohibited', f'{capability} is prohibited by the {profile["kind"]} profile')
     if capability not in profile.get('permitted_capabilities', []):
         raise ProfileDenied('capability_not_permitted', f'{capability} is not permitted by the {profile["kind"]} profile')
+    level = INTENSITY.get(profile.get('intensity')) if profile.get('intensity') else None   # absent: stored before intensity
+    if profile.get('intensity') and level is None:
+        raise ProfileDenied('profile_invalid', 'The stored testing intensity is unknown')
+    if level and _CLASS_RANK[operation_class(capability, risk)] > _CLASS_RANK[level['max_class']]:
+        raise ProfileDenied('intensity_exceeded',
+                            f'{capability} exceeds the {level["label"].lower()} testing intensity of this profile')
     for key, test in (('valid_from', lambda stamp: now < stamp), ('valid_until', lambda stamp: now > stamp)):
         value = profile.get(key)
         if value and test(datetime.fromisoformat(value)):
@@ -314,7 +467,9 @@ def describe(profile: dict[str, Any] | None, required: bool = False) -> dict[str
                          'valid_until': profile.get('valid_until'), 'schedule': profile.get('schedule', []),
                          'max_operations_per_hour': profile['limits']['max_operations_per_hour'],
                          'max_timeout_seconds': profile['limits']['max_timeout_seconds'],
-                         'model_sharing': profile['model_sharing'] + ' (most restrictive with the application data policy)'},
+                         'model_sharing': profile['model_sharing'] + ' (most restrictive with the application data policy)',
+                         'intensity': (INTENSITY[profile['intensity']]['label'] + ': ' + INTENSITY[profile['intensity']]['summary'])
+                         if profile.get('intensity') in INTENSITY else 'not set (profile predates intensity levels)'},
             'recorded': {'retention_days': profile['retention_days']},
             'not_enforced_here': ['retention_days is recorded for evidence handling; no automatic deletion runs']}
 
@@ -383,6 +538,12 @@ class ProfileStore:
             metadata = dict(session.metadata_ or {})
             # In-flight runs bound to the previous policy are invalidated (same as program activation).
             metadata['worker_epoch'] = int(metadata.get('worker_epoch', 0)) + 1
+            budget = None
+            if profile.kind in DEFAULT_BUDGET_KINDS and untouched_default_budget(metadata):
+                # The owner's standing default for Lab and CTF work; tariffs come from a fresh provider quote.
+                budget = {**DEFAULT_MODEL_BUDGET, 'tariffs': []}
+                metadata.update(model_limits=budget, model_budget_source='profile_default',
+                                model_budget_approved_at=datetime.now(timezone.utc).isoformat())
             session.metadata_ = metadata
             record = {'kind': profile.kind, 'previous_kind': current['kind'] if current else None,
                       'revision': revision + 1, 'reason': body.reason, 'scope_digest_before': before,
@@ -390,8 +551,11 @@ class ProfileStore:
                       'approvals_invalidated': 'all approvals bound to the previous scope digest'}
             db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='engagement_profile_change',
                                human_involved=True, human_decision='configure_profile', metadata_=record))
+            if budget is not None:
+                db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='model_limits', human_involved=True,
+                                   metadata_={**budget, 'source': 'profile_default', 'profile_kind': profile.kind}))
             await db.commit()
-            return {'profile': session.scope['engagement_profile'], 'audit': record}
+            return {'profile': session.scope['engagement_profile'], 'audit': record, 'default_model_budget': budget}
 
 
 profile_store = ProfileStore()

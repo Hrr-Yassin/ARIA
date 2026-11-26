@@ -52,6 +52,7 @@ HTTP_MESSAGES = {
     'Authorization does not match this command': 'authorization_mismatch',
     'Authorization already consumed': 'authorization_consumed',
     'Worker is not configured': 'worker_unavailable',
+    'Worker is unavailable; nothing was dispatched': 'worker_unavailable',
     'Worker capability information is unavailable': 'worker_capability_unavailable',
     'Worker typed adapter capability is unavailable': 'worker_capability_unavailable',
     'Worker authenticated HTTP capability is unavailable': 'worker_capability_unavailable',

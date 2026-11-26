@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     OPENROUTER_MODEL: str = "deepseek/deepseek-v4-flash"
     OPENROUTER_MAX_OUTPUT_TOKENS: int = Field(default=4096, ge=1, le=4096)
+    # A quote routes over up to this many structured-output endpoints (1 = pin the cheapest only),
+    # each priced within OPENROUTER_ROUTE_PRICE_FACTOR of the cheapest; ceilings cover them all.
+    OPENROUTER_ROUTE_ENDPOINTS: int = Field(default=4, ge=1, le=8)
+    OPENROUTER_ROUTE_PRICE_FACTOR: float = Field(default=1.5, ge=1.0, le=3.0)
     LLM_ROUTING: Literal["cloud", "local"] = "cloud"
     LOCAL_LLM_URL: str = "http://127.0.0.1:11434/v1"
     LOCAL_LLM_MODEL: str = ""
@@ -44,6 +48,8 @@ class Settings(BaseSettings):
     KALI_AGENT_TOKEN: str = Field(min_length=32, repr=False)
 
     BROWSER_MAPPING_ENABLED: bool = False
+    # Renders captured pages in a no-network sandbox during web mapping. Owner opt-in.
+    BROWSER_DISCOVERY_ENABLED: bool = False
     HTTP_REPLAY_KEY: str = Field(default="", repr=False)
     BURP_COMMUNITY_ENABLED: bool = False
     BURP_CONNECTOR_USER_ID: str = ""

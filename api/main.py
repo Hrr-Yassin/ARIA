@@ -144,9 +144,12 @@ async def lifespan(app: FastAPI):
              api_port=settings.API_PORT,
              web_port=settings.WEB_PORT)
     retention_task = asyncio.create_task(application_map.retention_loop())
+    reconcile_task = asyncio.create_task(worker_jobs.reconcile_loop())
     try:
         yield
     finally:
+        reconcile_task.cancel()
+        await asyncio.gather(reconcile_task, return_exceptions=True)
         await _shutdown_resources(retention_task)
 
 

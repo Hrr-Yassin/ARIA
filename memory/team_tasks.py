@@ -31,6 +31,8 @@ TRANSITIONS = {
 }
 INTERNAL_REVIEW_LIMIT = 2
 MAX_ENGAGEMENT_TASKS = 500
+# A task in one of these states can still produce work; an equivalent second task would duplicate it.
+OPEN_STATES = frozenset({'queued', 'running', 'awaiting_review', 'blocked'})
 
 
 class Strict(BaseModel):
@@ -191,6 +193,21 @@ def _task_fields(task: TaskSpec) -> dict:
 def _queued_task(sid: str, owner: str, task_id: str, fields: dict) -> dict:
     return {**fields, 'id': task_id, 'session_id': sid, 'owner_id': owner, 'state': 'queued',
             'revision': 1, 'attempts': 0, 'result': None, 'created_at': datetime.now(timezone.utc).isoformat()}
+
+
+def task_signature(task: dict) -> str:
+    """Identity of the work a task asks for: role, normalized objective, inputs and questions."""
+    return digest({'role': task.get('owner_role'), 'objective': ' '.join(str(task.get('objective', '')).lower().split()),
+                   'dependencies': sorted(task.get('dependencies') or []),
+                   'evidence': sorted(task.get('evidence_inputs') or []), 'phase': task.get('phase'),
+                   'specialty': task.get('specialty'), 'questions': sorted(task.get('security_questions') or []),
+                   'internal_review': task.get('internal_review')})
+
+
+def open_duplicate(state: dict, task: dict) -> dict | None:
+    signature = task_signature(task)
+    return next((existing for existing in state['tasks'].values()
+                 if existing.get('state') in OPEN_STATES and task_signature(existing) == signature), None)
 
 
 def completion_readiness(task: dict, state: dict) -> dict:
@@ -405,8 +422,12 @@ class TeamStore:
         if any(ref not in state[collection] for ref in references):
             raise HTTPException(422, 'Reference is not in this engagement catalog')
 
-    async def create(self, sid: str, owner: str, body: CreateTask) -> dict:
-        return await self._create(sid, owner, body, {})
+    async def create(self, sid: str, owner: str, body: CreateTask, *, reject_duplicates: bool = False) -> dict:
+        """``reject_duplicates`` refuses a task equivalent to one still open (owner submissions).
+
+        Internal flows keep their own deterministic request identities and are unaffected.
+        """
+        return await self._create(sid, owner, body, {}, reject_duplicates=reject_duplicates)
 
     async def create_investigation(self, sid: str, owner: str, body: CreateTask,
                                    *, campaign_id: str,
@@ -428,7 +449,7 @@ class TeamStore:
         })
 
     async def _create(self, sid: str, owner: str, body: CreateTask,
-                      internal: dict) -> dict:
+                      internal: dict, *, reject_duplicates: bool = False) -> dict:
         task_data = _task_fields(body.task)
         if internal and body.task.internal_review:
             raise HTTPException(422, 'Campaign tasks cannot be internal reviews')
@@ -440,6 +461,10 @@ class TeamStore:
                 raise HTTPException(409, 'Engagement task limit reached')
             self._references(state, body.task.dependencies, 'tasks')
             self._references(state, body.task.evidence_inputs)
+            if reject_duplicates and (existing := open_duplicate(state, task_data)) is not None:
+                raise HTTPException(409, {'code': 'duplicate_task', 'existing_task_id': existing['id'],
+                                          'existing_state': existing['state'],
+                                          'message': 'An equivalent task is already open; follow or re-queue it instead.'})
             task_id = task_id_for_request(sid, body.request_id)
             return 'tasks', task_id, _queued_task(sid, owner, task_id, task_data)
         return await self.mutate(sid, owner, str(body.request_id), {'create': task_data}, build)

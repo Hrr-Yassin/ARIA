@@ -74,7 +74,7 @@ RETRYABLE_REASONS = frozenset({
 TERMINAL_REASONS = frozenset({
     "unsupported_goal", "capability_unavailable",
     "knowledge_restore_failed", "knowledge_persist_failed",
-    "human_rejected", "step_budget_exhausted", "model_call_budget",
+    "human_rejected", "step_budget_exhausted", "model_call_budget", "target_unreachable",
     "model_not_configured", "model_tariff_missing", "model_budget_exhausted",
     "model_budget_denied", "validation_budget_exhausted",
     "campaign_budget_exhausted", "campaign_budget_unavailable",
@@ -787,12 +787,44 @@ class CampaignSupervisor:
             return
         code = _reason_code(status.get("reason_code") or "run_interrupted")
         detail = str(status.get("reason") or "Bounded run ended without completion.")
-        if code in RETRYABLE_REASONS:
+        if (code == "step_budget_exhausted" and row.get("goal") == "web_mapping"
+                and int(status.get("successful_steps", 0) or 0) > 0
+                and usage["runs_completed"] + 1 < validate_budget(row["budget"])["max_runs"]):
+            await self._continue_mapping(row, now, usage)
+        elif code in RETRYABLE_REASONS:
             await self._recoverable_failure(row, now, usage, code, detail, True,
                                             status=status)
         else:
             await self._fail(row, now, usage, code, detail)
             await self._unbind(row)
+
+    async def _continue_mapping(self, row, now, usage) -> None:
+        """Chain the next bounded run, within the owner's run budget and schedule.
+
+        A new run re-derives its frontier from verified receipts, so nothing is replayed.
+        Preflight, approvals, per-run step limits and the daily window all apply again.
+        """
+        schedule = CampaignSchedule.model_validate(row["schedule"])
+        next_at = now if within_window(now, schedule) else next_window_open(now, schedule)
+        usage = clear_active_since(usage)
+        if next_at is None:
+            await self._fail(row, now, usage, "unsafe_state",
+                             "No valid execution window is available.")
+            return
+        usage["runs_completed"] += 1
+        usage["last_steps"] = usage["last_successful_steps"] = usage["last_model_calls"] = 0
+        budget = validate_budget(row["budget"])
+        await self._transition(
+            row, now, {row["state"]},
+            {"state": "scheduled", "has_started": False, "auto_resume": False, "run_id": "",
+             "next_action_at": next_at, "reason_code": "mapping_continues",
+             "reason": f"Run {usage['runs_completed']}/{budget['max_runs']} used its step budget; "
+                       "the next run continues from its receipts.",
+             "usage": usage, "retry": retry_state(0, validate_retry(row["retry"])["max"], "")},
+            event="campaign_run_chained", reason_code="mapping_continues",
+            reason="A bounded mapping run ended with references left to request.",
+            release=True)
+        await self._unbind(row)
 
     async def _complete(self, row, now, usage, status) -> None:
         usage = clear_active_since(usage)
@@ -970,6 +1002,8 @@ class CampaignSupervisor:
                 "capability_unavailable",
                 "Worker lacks required capabilities: " + ", ".join(sorted(missing)),
                 False)
+        if row["goal"] == "web_mapping":
+            return  # Deterministic goal: no planner or model call is made.
         try:
             preflight = await self._planner_preflight(row["owner_id"],
                                                       row["session_id"])

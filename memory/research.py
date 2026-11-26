@@ -317,6 +317,44 @@ class ResearchStore:
                 expected_revision=1, state='HYPOTHESIZED', reason='Receipt-bound model proposal; independent testing remains pending.'))
         return ids
 
+    async def ingest_candidates(self, sid: str, owner: str, scope_digest: str, candidates: list[dict]) -> list[str]:
+        """Register deterministic mapping candidates once each; never confirm or reopen them.
+
+        The identity is the category and endpoint under one scope, so repeated runs, restarts
+        and chained runs cannot duplicate a candidate, and a rejected one stays rejected.
+        """
+        relevance = {'secret_exposure': .95, 'anonymous_data_access': .9, 'administrative_interface': .85,
+                     'error_disclosure': .5, 'state_change_over_get': .5, 'directory_listing': .4,
+                     'session_cookie_flags': .3, 'permissive_cors': .2}
+        ids = []
+        for item in candidates:
+            identity = f'{sid}:{scope_digest}:{item["category"]}:{item["endpoint"]}'
+            ledger = await team_store.view(sid, owner)
+            request_id = uuid.uuid5(uuid.NAMESPACE_URL, 'research-mapping:' + identity)
+            hid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-research:{sid}:{request_id}'))
+            existing = next((row for row in ledger.get('research_hypotheses', []) if row['id'] == hid), None)
+            if existing is None:
+                await self.create(sid, owner, CreateHypothesis(request_id=request_id, hypothesis=Hypothesis(
+                    title=item['claim'], claim=item['claim'], vulnerability_class=item['vulnerability_class'],
+                    supporting_evidence=item['evidence'], alternative_explanations=item['alternatives'],
+                    prerequisites=['Verify scope and use only controlled identities before testing.'],
+                    validation_strategy=item['confirm'],
+                    positive_controls=['Repeat the cited anonymous request and confirm the same observation.'],
+                    negative_controls=['Check a comparable resource, or a nonexistent one, where the observation must be absent.'],
+                    confidence=item['confidence'], security_relevance=relevance.get(item['category'], .5),
+                    uncertainty=[{'reproduced_with_control': 'Reproduced once; a nonexistent control resource did not show it. Not independently reviewed.',
+                                  'reproduced_without_control': 'Reproduced once; no usable control response was available.',
+                                  'reproduced': 'Reproduced once by the same tool; not independently reviewed.'}.get(
+                                      item.get('confirmation', ''), 'Passive observation from anonymous receipts; nothing was reproduced.'),
+                                 'Severity: ' + item['severity']])))
+            if existing is None or existing['state'] == 'OBSERVED':  # also repairs a crash between the two writes
+                await self.transition(sid, owner, hid, ResearchTransition(
+                    request_id=uuid.uuid5(uuid.NAMESPACE_URL, 'research-mapping-hypothesized:' + identity),
+                    expected_revision=1, state='HYPOTHESIZED',
+                    reason='Receipt-bound mapping candidate; independent testing remains pending.'))
+            ids.append(hid)
+        return ids
+
     async def sync_specialists(self, sid: str, owner: str, task_ids: list[str]) -> None:
         """Retry-safe projection of collected specialist results into research.
 

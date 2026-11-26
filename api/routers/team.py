@@ -61,7 +61,7 @@ async def team_events(session_id: str, after: int = Query(default=0, ge=0), user
 
 @router.post('/{session_id}/tasks')
 async def create_task(session_id: str, body: CreateTask, user: TokenData = Depends(get_current_user)):
-    return await team_store.create(session_id, user.user_id, body)
+    return await team_store.create(session_id, user.user_id, body, reject_duplicates=True)
 
 
 @router.get('/{session_id}/tasks/{task_id}/completion-readiness')
@@ -154,6 +154,36 @@ async def resume_model_accounting(session_id: str, body: ResumeAccounting, user:
     return await model_accounting.resume_if_settled(session_id, user.user_id, body.reason)
 
 
+def _roll_tariff(metadata: dict, quote: dict) -> str:
+    """Carry an approved budget onto a fresh quote when that cannot increase spending.
+
+    The approved call, token and cost ceilings never change here. A quote is attached
+    automatically only when the provider price is unchanged or lower than the approved
+    tariff, or when the engagement still has its untouched Lab/CTF default budget and no
+    tariff for this model. A higher price still needs the owner's explicit approval.
+    """
+    limits = metadata.get('model_limits')
+    if not isinstance(limits, dict):
+        return 'not_applied: no model budget'
+    tariffs = [dict(item) for item in limits.get('tariffs', []) if isinstance(item, dict)]
+    current = next((item for item in tariffs if item.get('provider') == 'openrouter'
+                    and item.get('model') == quote['model']), None)
+    fresh = {'provider': 'openrouter', 'model': quote['model'],
+             'microusd_per_million': quote['microusd_per_million'], 'quote_id': quote['id']}
+    if current is None:
+        if metadata.get('model_budget_source') != 'profile_default':
+            return 'not_applied: approve a tariff for this model'
+        tariffs.append(fresh)
+        outcome = 'attached to the Lab/CTF default budget'
+    elif type(current.get('microusd_per_million')) is int and quote['microusd_per_million'] <= current['microusd_per_million']:
+        current.update(fresh)
+        outcome = 'renewed at an unchanged or lower price'
+    else:
+        return 'not_applied: price increased; approve the new tariff'
+    metadata['model_limits'] = {**limits, 'tariffs': tariffs}
+    return outcome
+
+
 @router.post('/{session_id}/model-tariff/refresh')
 async def refresh_model_tariff(session_id: str, user: TokenData = Depends(get_current_user)):
     from config.settings import settings
@@ -167,6 +197,7 @@ async def refresh_model_tariff(session_id: str, user: TokenData = Depends(get_cu
         session = await owned_engagement(db, session_id, user.user_id)
         metadata = dict(session.metadata_ or {})
         metadata['model_tariffs'] = {**metadata.get('model_tariffs', {}), quote['model']: quote}
+        quote = {**quote, 'tariff_rollover': _roll_tariff(metadata, quote)}
         session.metadata_ = metadata
         db.add(DecisionLog(session_id=session_id, user_id=user.user_id,
                            decision_type='model_tariff', human_involved=False, metadata_=quote))

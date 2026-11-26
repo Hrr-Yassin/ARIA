@@ -19,6 +19,8 @@ from llm.engagement_budget import (
     MAX_ATTEMPTS, PROVIDER_SETTLEMENT_BASIS, RESERVED_SETTLEMENT_BASIS, USAGE_FIELDS, model_accounting,
 )
 from llm.openrouter_client import valid_generation_id
+from llm.openrouter_routing import model_aliases
+from llm.planner_errors import failure_origin
 from llm.request_metrics import safe_timings
 from memory.campaign_observability import MAX_EVENTS, operations_view
 from memory.campaign_store import LIVE_STATES, TERMINAL_STATES, campaign_store
@@ -278,7 +280,9 @@ ATTEMPT_ERRORS = frozenset({
     'timeout', 'client_timeout', 'provider_timeout', 'request_timeout', 'read_timeout', 'rate_limited',
     'no_key', 'no_candidates', 'model_output_truncated', 'empty_response', 'provider_request_failed',
     'local_model_request_failed', 'provider_model_mismatch', 'provider_response_incomplete',
+    'provider_route_invalid',
 })
+ErrorOrigin = Literal['provider', 'model_output', 'budget', 'policy', 'configuration', 'application']
 
 
 class AccountingAmounts(Strict):
@@ -315,7 +319,8 @@ class Admission(Strict):
     state: Literal['blocked', 'undetermined']
     reasons: list[Literal['accounting_inconsistent', 'provider_overrun', 'unknown_usage',
                           'accounting_stopped', 'call_limit', 'token_reservation_floor', 'cost_reservation_floor',
-                          'model_provider_sharing_denied', 'model_provider_sharing_unavailable']]
+                          'model_provider_sharing_denied', 'model_provider_sharing_unavailable',
+                          'profile_model_sharing_denied']]
     configured_provider_prerequisites: list[Literal['model_tariff_missing', 'model_tariff_invalid']]
     remaining: AdmissionRemaining
     minimum_tokens: Count
@@ -349,6 +354,7 @@ class ModelAttempt(AccountingAmounts):
     finished_at: AwareDatetime | None = None
     state: Literal['reserved', 'succeeded', 'failed', 'unknown']
     error_code: RecordID | None = None
+    error_origin: ErrorOrigin | None = None
     input_tokens: Count | None = None
     output_tokens: Count | None = None
     attempt_index: Count | None = None
@@ -418,7 +424,9 @@ def public_model_reconciliation(record: dict, attempt_id: str) -> ModelReconcili
         original, receipt = record.get('provider_usage'), settlement.get('provider_receipt')
         if (isinstance(original, dict) and isinstance(receipt, dict) and valid_generation_id(original.get('id'))
                 and original['id'] == receipt.get('id')
-                and original.get('model') == receipt.get('model') == record.get('model')):
+                and receipt.get('model') == record.get('model')
+                and original.get('model') in model_aliases(record.get('model'), record.get('tariff')
+                                                           if isinstance(record.get('tariff'), dict) else None)):
             confirmed = public_counts(settlement, ('confirmed_tokens', 'confirmed_cost_microusd'))
             charge = public_provider_charge(receipt)
             receipt_counts = public_counts(receipt, ('total_tokens', 'cost_microusd'))
@@ -441,6 +449,7 @@ def public_model_attempt(sid: str, record: object) -> ModelAttempt | None:
         provider=provider if provider in ('local', 'openrouter', 'groq', 'gemini') else None,
         model=model_identifier(model), provider_reported_model=reported_model,
         state=state if state in ('reserved', 'succeeded', 'failed') else 'unknown', error_code=public_error,
+        error_origin=failure_origin(public_error),
         timestamp=recorded_timestamp(record.get('timestamp')), finished_at=recorded_timestamp(record.get('finished_at')),
         timings=safe_timings(record.get('timings')),
         provider_usage=public_provider_charge(receipt) if provider == 'openrouter' else None,
@@ -463,7 +472,10 @@ async def accounting_view(sid: RecordID, response: Response, user: TokenData = D
             configured_selection=ModelSelection(provider=selection['provider'], model=model_identifier(selection['model'])),
             budget_approved=bool(data.get('approved_at')),
             admission=data['admission'],
-            usage=public_counts(data['usage'], USAGE_FIELDS), attempts=attempts,
+            # No ledger yet means nothing was ever reserved or reported (admission reads it the same way);
+            # a partial or malformed ledger still shows unknown fields as null.
+            usage=({field: 0 for field in USAGE_FIELDS} if data['usage'] in (None, {})
+                   else public_counts(data['usage'], USAGE_FIELDS)), attempts=attempts,
             attempts_limit=data['attempts_limit'], omitted_attempts=len(rows) - len(attempts))
     except (ValidationError, TypeError, KeyError):
         raise HTTPException(503, 'Accounting records are unavailable') from None

@@ -84,7 +84,7 @@ class FindingVerification(OfflineCase):
             self.mapped['captures'][cid] = capture
         self.mapped['objects']['o']['evidence_ids'] = ['owner']
         self.stack.enter_context(patch('memory.application_map.application_map._load',
-            AsyncMock(side_effect=lambda *args: (self.session, None, self.mapped))))
+            AsyncMock(side_effect=lambda *args, **options: (self.session, None, self.mapped))))
         self.verification = VerificationStore()
         self.body = Candidate(request_id=uuid.uuid4(), title='Private object exposed',
             underlying_cause='Missing object authorization', affected_workflow='Read private object',

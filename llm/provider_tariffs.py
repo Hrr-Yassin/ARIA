@@ -11,6 +11,8 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from config.settings import settings
+from llm.openrouter_routing import canonical_slug
 from memory.database_models import UserAPIKey
 
 QUOTE_TTL = timedelta(hours=24)
@@ -30,7 +32,15 @@ def price(value) -> Decimal:
         raise tariff_error('Provider returned missing or invalid token prices') from None
 
 
-def select_quote(model: str, catalog: list, endpoints: dict) -> dict:
+def select_quote(model: str, catalog: list, endpoints: dict, *, route_size: int | None = None,
+                 price_factor: float | str | None = None) -> dict:
+    """Quote a ranked route of eligible endpoints priced within a bounded premium of the cheapest.
+
+    A single cheapest endpoint is often a contended promotional route; pinning only it turns
+    any upstream throttle into a failed call. The route keeps the cheapest endpoint first and
+    adds the next cheapest whose input and output prices are both within ``price_factor`` of
+    it. Ceilings (and the conservative accounting rate) cover every endpoint in the route.
+    """
     matches = [item for item in catalog if item.get('id') == model]
     if len(matches) != 1 or endpoints.get('id') != model:
         raise tariff_error('Configured model is unavailable to this account')
@@ -54,18 +64,40 @@ def select_quote(model: str, catalog: list, endpoints: dict) -> dict:
                 continue
         except (HTTPException, InvalidOperation, ValueError):
             continue
+        if not isinstance(endpoint['tag'], str) or len(endpoint['tag']) > 200:
+            continue
         eligible.append((incoming + outgoing, endpoint['tag'], incoming, outgoing))
     if not eligible:
         raise tariff_error('No priced structured-output endpoint is available')
-    _, tag, incoming, outgoing = min(eligible)
+    eligible = sorted(set(eligible))
+    _, tag, incoming, outgoing = eligible[0]
+    size = max(1, min(8, settings.OPENROUTER_ROUTE_ENDPOINTS if route_size is None else route_size))
+    factor = Decimal(str(settings.OPENROUTER_ROUTE_PRICE_FACTOR if price_factor is None else price_factor))
+    if not factor.is_finite() or not Decimal(1) <= factor <= Decimal(3):
+        raise tariff_error('Route price factor must be between 1 and 3')
+    seen, selected = set(), []
+    for item in eligible:
+        if item[1] not in seen and item[2] <= incoming * factor and item[3] <= outgoing * factor:
+            seen.add(item[1])
+            selected.append(item)
+    selected = selected[:size]
+    ceiling_in, ceiling_out = max(item[2] for item in selected), max(item[3] for item in selected)
     now = datetime.now(timezone.utc)
-    return {'id': str(uuid.uuid4()), 'provider': 'openrouter', 'model': model,
-            'endpoint': tag, 'input_usd_per_million': str(incoming * 1000000),
-            'output_usd_per_million': str(outgoing * 1000000),
-            'microusd_per_million': int((max(incoming, outgoing) * 10**12).to_integral_value(rounding=ROUND_CEILING)),
-            'retrieved_at': now.isoformat(), 'expires_at': (now + QUOTE_TTL).isoformat(),
-            'source': 'https://openrouter.ai/api/v1/models/' + model + '/endpoints',
-            'authenticated': True, 'structured_outputs': True}
+    quote = {'id': str(uuid.uuid4()), 'provider': 'openrouter', 'model': model,
+             'endpoint': tag, 'endpoints': [item[1] for item in selected],
+             'endpoint_prices': [{'endpoint': item[1], 'input_usd_per_million': str(item[2] * 1000000),
+                                  'output_usd_per_million': str(item[3] * 1000000)} for item in selected],
+             'route_price_factor': str(factor),
+             'input_usd_per_million': str(ceiling_in * 1000000),
+             'output_usd_per_million': str(ceiling_out * 1000000),
+             'microusd_per_million': int((max(ceiling_in, ceiling_out) * 10**12).to_integral_value(rounding=ROUND_CEILING)),
+             'retrieved_at': now.isoformat(), 'expires_at': (now + QUOTE_TTL).isoformat(),
+             'source': 'https://openrouter.ai/api/v1/models/' + model + '/endpoints',
+             'authenticated': True, 'structured_outputs': True}
+    canonical = canonical_slug(model, matches[0])
+    if canonical:
+        quote['canonical_slug'] = canonical
+    return quote
 
 
 def checked_quote(metadata: dict, tariff) -> dict:

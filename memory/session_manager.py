@@ -95,7 +95,8 @@ class SessionManager:
         if not name:
             name = f"Pentest {target}"
 
-        model_limits = ModelLimits(max_calls=100, max_tokens=100_000, max_cost_microusd=500_000)
+        from memory.engagement_profiles import SESSION_DEFAULT_LIMITS
+        model_limits = ModelLimits(**SESSION_DEFAULT_LIMITS)
         async with async_session() as db:
             session = PentestSession(
                 id=session_id,
@@ -104,7 +105,7 @@ class SessionManager:
                 target=target,
                 scope=scope or {"targets": [target], "exclusions": []},
                 context_type=context_type,
-                metadata_={"model_limits": model_limits.model_dump()},
+                metadata_={"model_limits": model_limits.model_dump(), "model_budget_source": "session_default"},
             )
             db.add(session)
             await db.commit()
