@@ -156,6 +156,10 @@ async def session_readiness(session_id: str, owner: str) -> tuple[dict, dict, st
                        recent_outcomes=state.get('verification_results', {}).values(), profile=profile, jobs=jobs)
     report['worker_jobs'] = {'active': sum(job.get('state') not in TERMINAL for job in jobs),
                              'max_active': MAX_ACTIVE_JOBS, 'recent': len(jobs)}
+    if status == 'online':      # what dispatch checks for legacy commands (memory.worker_jobs)
+        tools = advertised.get('tools')
+        report['worker_tools'] = sorted(item for item in tools if isinstance(item, str)) if isinstance(tools, list) else []
+        report['worker_authenticated_http'] = advertised.get('authenticated_http_version') == 1
     return report, {'state': state, 'scope': scope, 'target': target}, status
 
 

@@ -127,6 +127,8 @@ def capability_decisions(scope: dict[str, Any], blockers: Iterable[str], readine
     owner_blocked = scope.get('blocked_typed_capabilities') if isinstance(scope.get('blocked_typed_capabilities'), list) else []
     ready = {entry['capability']: entry for entry in (readiness or {}).get('capabilities', [])}
     worker = (readiness or {}).get('worker_status', 'not_configured')
+    worker_tools = set((readiness or {}).get('worker_tools') or [])
+    authenticated_http = bool((readiness or {}).get('worker_authenticated_http'))
     profile = stored_profile(scope)
     decisions = []
     for entry in _catalog():
@@ -145,7 +147,11 @@ def capability_decisions(scope: dict[str, Any], blockers: Iterable[str], readine
             runtime.append('worker_not_configured')
         elif worker != 'online':
             runtime.append('worker_unreachable')
-        elif entry['typed']:
+        elif not entry['typed']:
+            # Dispatch accepts a legacy command only for an advertised tool (authenticated HTTP by its version).
+            if not (authenticated_http if capability == 'aria-http' else capability in worker_tools):
+                runtime.append('worker_capability_unavailable')
+        else:
             state = ready.get(capability)
             if state is None or not state.get('selectable'):
                 # Policy reasons are reported above; only runtime reasons explain unavailability.

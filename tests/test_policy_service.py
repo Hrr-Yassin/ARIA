@@ -109,6 +109,15 @@ class EffectivePolicy(OfflineCase):
         self.assertNotIn('bug_bounty_mode', [r['code'] for r in ops['curl']['reasons']])
         self.assertNotEqual(ops['curl']['decision'], 'denied')
 
+    def test_legacy_tools_need_the_worker_to_advertise_them(self):
+        ready = {**report('nmap.tcp.connect.v1'), 'worker_tools': ['curl', 'nmap', 'nmap'], 'worker_authenticated_http': False}
+        ops = decisions(evaluate(lab_scope(), {}, 'active', readiness=ready, now=NOW))
+        self.assertEqual(ops['curl']['decision'], 'allowed')
+        self.assertEqual([r['code'] for r in ops['searchsploit']['reasons']], ['worker_capability_unavailable'])
+        self.assertEqual(ops['aria-http']['decision'], 'unavailable')
+        ready['worker_authenticated_http'] = True
+        self.assertEqual(decisions(evaluate(lab_scope(), {}, 'active', readiness=ready, now=NOW))['aria-http']['decision'], 'allowed')
+
     def test_runtime_unavailability_is_separate_from_policy(self):
         for status, code in (('not_configured', 'worker_not_configured'), ('unreachable', 'worker_unreachable')):
             ops = decisions(evaluate(lab_scope(), {}, 'active', readiness=report(status=status), now=NOW))
