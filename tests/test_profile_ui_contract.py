@@ -19,8 +19,12 @@ class UiBackendContract(OfflineCase):
         self.assertIn(('/api/engagements/{session_id}/profile', 'GET'), routes)
         self.assertIn(('/api/engagements/{session_id}/profile', 'POST'), routes)
         self.assertIn(('/api/engagements/profile-kinds', 'GET'), routes)
+        self.assertIn(('/api/engagements/profile-presets', 'GET'), routes)
+        self.assertIn(('/api/team/{session_id}/model-budget', 'GET'), routes)
+        self.assertIn(('/api/team/{session_id}/model-tariff/refresh', 'POST'), routes)
         used = set(re.findall(r"/api/engagements/[^`'\s]*", self.source()))
-        self.assertEqual(used, {'/api/engagements/${encodeURIComponent(sid)}/profile', '/api/engagements/profile-kinds'})
+        self.assertEqual(used, {'/api/engagements/${encodeURIComponent(sid)}/profile', '/api/engagements/profile-kinds',
+                                '/api/engagements/profile-presets'})
 
     async def test_panel_kinds_and_fields_match_backend(self):
         import re
@@ -45,3 +49,24 @@ class UiBackendContract(OfflineCase):
         for field in ('denied_operations', 'history', 'restrictions', 'profile'):
             self.assertIn(f'view.{field}', source)
         self.assertNotIn('setInterval', source)       # no client-side policy state independent of the backend
+
+
+class PresetContract(OfflineCase):
+    """The guided form renders only modes, intensities and capabilities the backend defines and enforces."""
+
+    async def test_presets_route_matches_enforced_definitions(self):
+        from api.auth import get_current_user
+        from api.main import app
+        from memory.engagement_profiles import INTENSITY, ProfileKind, known_capabilities
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id='owner', role='admin')
+        try:
+            body = (await self.client.get('/api/engagements/profile-presets')).json()
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+        self.assertEqual(sorted(body['modes']), sorted(ProfileKind.__args__))  # type: ignore[attr-defined]
+        self.assertEqual(sorted(body['intensities']), sorted(INTENSITY))
+        self.assertEqual(set(body['capability_classes']), known_capabilities())
+        source = UiBackendContract.source(self)
+        for key in ('presets.modes', 'presets.intensities', 'presets.capability_classes', 'default_model_budget',
+                    'tariff_rollover', 'max_operations_per_hour', 'max_timeout_seconds'):
+            self.assertIn(key, source)

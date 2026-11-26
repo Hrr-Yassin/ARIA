@@ -252,6 +252,7 @@ class ModelAccounting:
                     checked_quote(metadata, tariff)
             metadata['model_limits'] = limits.model_dump()
             metadata['model_budget_approved_at'] = datetime.now(timezone.utc).isoformat()
+            metadata['model_budget_source'] = 'owner'   # tariffs now change only with owner approval
             session.metadata_ = metadata  # Counters and reservations are retained.
             db.add(DecisionLog(session_id=sid, user_id=owner, decision_type='model_limits',
                                human_involved=True, metadata_=limits.model_dump()))

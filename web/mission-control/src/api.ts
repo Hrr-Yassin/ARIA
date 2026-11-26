@@ -85,6 +85,23 @@ const errorLabels: Record<number, string> = {
   413: 'The upload is too large.', 415: 'The archive format is unsupported.',
   422: 'The server rejected the submitted fields.', 429: 'An enforced limit was reached.'
 }
+// The server's own reason, so a rejected change says what to fix. Only messages and field
+// paths are shown; submitted values echoed in validation errors are never displayed.
+function explain(detail: unknown): string | null {
+  const clip = (value: string) => value.length > 600 ? value.slice(0, 600) + '…' : value
+  if (typeof detail === 'string' && detail.trim()) return clip(detail)
+  const record = object(detail)
+  if (record && typeof record.message === 'string') return clip(record.message)
+  if (Array.isArray(detail)) {
+    const parts = detail.map(item => object(item)).filter((item): item is Json => Boolean(item) && typeof item!.msg === 'string')
+      .slice(0, 4).map(item => {
+        const where = Array.isArray(item.loc) ? item.loc.filter(part => !['body', 'profile'].includes(String(part))).join('.') : ''
+        return (where ? where + ': ' : '') + String(item.msg).replace(/^Value error, /, '')
+      })
+    if (parts.length) return clip(parts.join(' · '))
+  }
+  return null
+}
 export type Diagnostic = { path: string; status: number; duration: number; requestId?: string; handler?: number }
 export const diagnostics: Diagnostic[] = []
 let diagnosticScope = 0
@@ -126,11 +143,12 @@ async function receive<T>(path: string, opts: Options, accept: string,
     if (response.status === 401) signIn()
     if (opts.absent && response.status === 404) return null
     if (!response.ok && !(opts.degraded && response.status === 503)) {
-      const detail = [403, 409].includes(response.status) ?
-        object(object(await response.json().catch(() => null))?.detail) : null
+      const raw = [400, 403, 409, 422].includes(response.status) ?
+        object(await response.json().catch(() => null))?.detail : null
+      const detail = object(raw)
       const message = response.status === 403 && detail?.code === 'capability_blocked' ? 'The owner blocked this capability for the engagement.' :
         response.status === 409 && detail?.code === 'har_integrity_invalid' ? 'Saved HAR capture failed integrity validation.' :
-        errorLabels[response.status] ?? 'The API is temporarily unavailable.'
+        explain(raw) ?? errorLabels[response.status] ?? 'The API is temporarily unavailable.'
       throw new ApiError(response.status, message, requestId)
     }
     return await decode(response, requestId)

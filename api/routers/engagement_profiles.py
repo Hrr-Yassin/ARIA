@@ -24,6 +24,13 @@ async def profile_kinds(user: TokenData = Depends(get_current_user)) -> dict:
             'capabilities': sorted(known_capabilities())}
 
 
+@router.get('/profile-presets')
+async def profile_presets(user: TokenData = Depends(get_current_user)) -> dict:
+    """Default security profile per mode and intensity, built from the enforced definitions."""
+    from memory.engagement_profiles import presets
+    return presets()
+
+
 @router.get('/{session_id}/profile')
 async def get_profile(session_id: str, user: TokenData = Depends(get_current_user)) -> dict:
     return await profile_store.view(session_id, user.user_id)
