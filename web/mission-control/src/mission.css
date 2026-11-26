@@ -527,3 +527,16 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .program-steps strong { font-size: 13px; }
 .program-steps small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .policy-text { white-space: pre-wrap; font: 12px/1.5 var(--mono); max-height: 60vh; overflow: auto; }
+
+/* Engagement path on Overview: guided steps and the next available action. */
+.guide-card { gap: 12px; }
+.guide-next { border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--line)); border-radius: 12px; align-items: center; }
+.guide-next .callout-copy { flex: 1; min-width: 0; }
+.guide-next .button { flex: none; }
+.guide-steps li { align-content: start; }
+.guide-steps li .badge { justify-self: start; }
+.guide-steps li.is-next { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.guide-steps li.is-next::before { color: var(--accent); border-color: var(--accent); }
+.guide-steps li[data-state="unknown"] { border-style: dashed; }
+.guide-steps .text-button { justify-self: start; font-size: 12px; }
+@media (max-width: 640px) { .guide-next { flex-wrap: wrap; } }

@@ -8,6 +8,7 @@ import { knowledgeView } from './knowledge-view'
 import { workspace, syncWorkspace } from './workspace'
 import { profilePanel } from './profiles'
 import { control } from './control'
+import { engagementPath } from './guide'
 
 const root = document.querySelector<HTMLElement>('#app')!
 const content = el('main', 'content')
@@ -109,7 +110,7 @@ root.append(el('div', 'shell', sidebar, el('div', 'main-shell', topbar, content)
 sessionPicker.addEventListener('change', () => { if (sessionPicker.value) store.navigate(store.view, sessionPicker.value) })
 
 const subtitles: Record<View, string> = {
-  overview: 'Mission status, resource limits, and retained activity',
+  overview: 'Engagement path, work awaiting review, and the next available action',
   control: 'Operate the campaign and see what policy, adapters, budget and provider allow now — and why not',
   workspace: 'Research chat, proposal review, and existing operational settings',
   sessions: 'Find and organize engagement records',
@@ -259,14 +260,14 @@ function render() {
     nodes = [el('section', 'card zero-view', el('h2', '', waiting ? 'Loading sessions…' : 'Select an engagement'),
       empty(waiting ? 'Retrieving the session index.' : 'Choose a session to view mission records.'),
       waiting ? null : button('Open Sessions', () => go('sessions'), 'button primary'))]
-  } else if (current === 'overview') nodes = overview(store, go, detail)
+  } else if (current === 'overview') nodes = overview(store, go, detail, engagementPath(store, go, detail))
   else if (current === 'control') nodes = control(store, detail, go, filters, queueRender)
   else if (current === 'workspace') nodes = workspace(store)
   else if (current === 'sessions') nodes = sessions(store, detail, filters, queueRender)
   else if (current === 'agents') nodes = agents(store, detail, go, lazy, filters, queueRender)
   else if (current === 'tasks' || current === 'communication') nodes = agents(store, detail, go, lazy, filters, queueRender, current)
   else if (current === 'operations') nodes = operations(store, detail)
-  else if (current === 'events') nodes = events(store, detail, lazy, filters, queueRender)
+  else if (current === 'events') nodes = events(store, detail, lazy, filters, queueRender, go)
   else if (current === 'asset-graph' || current === 'exploration-graph') nodes = knowledgeView(current, store, detail, lazy)
   else if (current === 'traffic') {
     const panel = el('div', 'stack', empty('Loading traffic inspector…'))

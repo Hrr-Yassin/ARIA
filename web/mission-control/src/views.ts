@@ -760,7 +760,7 @@ function eventGraph(events: TimelineEvent[], root: HTMLElement, store: MissionSt
   })
 }
 
-export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void) {
+export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void, go?: Go) {
   const advanced = store.preferences.mode === 'advanced'
   const archived = store.campaignSnapshot
   const operations = store.value('operations')
@@ -888,7 +888,7 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
     (display.length === 1 ? 'record' : 'records') + '. Each campaign ring holds up to 50 events.'))
   if (display.length) {
     const list = windowed(display, event => recordButton(human(event.kind), event.stage + ' · ' + date(event.timestamp) +
-      ' · ' + human(event.source), event.state, () => eventDetail(event, detail, advanced)), 'Event timeline')
+      ' · ' + human(event.source), event.state, () => eventDetail(event, detail, advanced, go)), 'Event timeline')
     list.dataset.scroll = 'timeline'
     options.push(list)
   } else if (knownWindow) options.push(empty(all.length ? 'No events match the current filters.' : 'No events recorded in the current response.'))
@@ -911,7 +911,7 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
       lazy(plot, async () => {
         const module = await import('./density')
         if (plot.isConnected) return module.mountDensity(plot, display, filters.renderer === 'gpu',
-          index => eventDetail(display[index], detail, advanced))
+          index => eventDetail(display[index], detail, advanced, go))
       })
       result.push(card('Activity density', [plot], { action: labelControl('Renderer', picker) }))
       const graph = el('div', 'viz', empty('Preparing event relationships…'))
@@ -920,6 +920,67 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
     }
   }
   return result
+}
+
+/** Preview a saved report draft; signed drafts offer the verified ZIP. */
+export async function openReport(store: MissionStore, detail: Detail, row: Json) {
+  const id = text(row.id)
+  if (!id) return
+  const signal = store.signal
+  const sid = store.sid
+  if (!sid) return
+  const body = el('div', 'stack', empty('Loading report preview…'))
+  detail(text(row.title, 'Report preview'), [body])
+  try {
+    const path = '/api/report/' + encodeURIComponent(sid) + '/drafts/' + encodeURIComponent(id)
+    const result = await request(path + '/preview', { signal })
+    if (!body.isConnected) return
+    const files = Object.entries(object(result?.files) ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    const sections: Node[] = files.length ? files.map(([filename, contents]) => {
+      const panel = el('details', 'report-file', el('summary', '', filename), el('pre', '', contents.slice(0, 100000)))
+      panel.open = filename === 'report.md'
+      return panel
+    }) : [empty('No text preview recorded for this report.')]
+    const report = object(result?.report)
+    const signoff = object(result?.signoff)
+    const digest = text(report?.package_sha256)
+    if (result?.signed === true) {
+      if (/^[a-f0-9]{64}$/.test(digest) && signoff?.package_sha256 === digest
+          && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+        const message = el('p', 'subtle')
+        message.setAttribute('role', 'status')
+        const download = button('Download signed ZIP', async () => {
+          download.disabled = true
+          message.textContent = 'Preparing archive…'
+          try {
+            const archive = await signedReportArchive(path + '/export', digest, signal)
+            if (!archive || !body.isConnected || signal.aborted) return
+            const url = URL.createObjectURL(archive)
+            const anchor = link('', url)
+            anchor.download = 'aria-report-' + id + '.zip'
+            anchor.hidden = true
+            document.body.append(anchor)
+            anchor.click()
+            anchor.remove()
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+            message.textContent = 'Download requested.'
+          } catch (error) {
+            if (!signal.aborted) message.textContent = error instanceof Error ? error.message : 'The report could not be downloaded.'
+          } finally {
+            download.disabled = false
+          }
+        }, 'button primary')
+        sections.unshift(fields([['Signed package digest', digest]]), download, message)
+      } else {
+        sections.unshift(empty('The signed package digest is unavailable.'))
+      }
+    } else if (result?.signed === false) {
+      sections.unshift(badge('draft', 'Awaiting report sign-off'))
+    }
+    body.replaceChildren(...sections)
+  } catch (error) {
+    if (!signal.aborted) body.replaceChildren(empty(error instanceof Error ? error.message : 'Report preview unavailable.'))
+  }
 }
 
 export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void) {
@@ -1031,63 +1092,7 @@ export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, f
       ...(verification && text(row.id) ? [findingHistory(store, text(row.id), evidence, inspectEvidence)] : []),
       ...(disposition ? [disposition] : [])])
   }
-  async function inspectReport(row: Json) {
-    const id = text(row.id)
-    if (!id) return
-    const signal = store.signal
-    const body = el('div', 'stack', empty('Loading report preview…'))
-    detail(text(row.title, 'Report preview'), [body])
-    try {
-      const path = '/api/report/' + encodeURIComponent(store.sid) + '/drafts/' + encodeURIComponent(id)
-      const result = await request(path + '/preview', { signal })
-      if (!body.isConnected) return
-      const files = Object.entries(object(result?.files) ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-      const sections: Node[] = files.length ? files.map(([filename, contents]) => {
-        const panel = el('details', 'report-file', el('summary', '', filename), el('pre', '', contents.slice(0, 100000)))
-        panel.open = filename === 'report.md'
-        return panel
-      }) : [empty('No text preview recorded for this report.')]
-      const report = object(result?.report)
-      const signoff = object(result?.signoff)
-      const digest = text(report?.package_sha256)
-      if (result?.signed === true) {
-        if (/^[a-f0-9]{64}$/.test(digest) && signoff?.package_sha256 === digest
-            && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
-          const message = el('p', 'subtle')
-          message.setAttribute('role', 'status')
-          const download = button('Download signed ZIP', async () => {
-            download.disabled = true
-            message.textContent = 'Preparing archive…'
-            try {
-              const archive = await signedReportArchive(path + '/export', digest, signal)
-              if (!archive || !body.isConnected || signal.aborted) return
-              const url = URL.createObjectURL(archive)
-              const anchor = link('', url)
-              anchor.download = 'aria-report-' + id + '.zip'
-              anchor.hidden = true
-              document.body.append(anchor)
-              anchor.click()
-              anchor.remove()
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-              message.textContent = 'Download requested.'
-            } catch (error) {
-              if (!signal.aborted) message.textContent = error instanceof Error ? error.message : 'The report could not be downloaded.'
-            } finally {
-              download.disabled = false
-            }
-          }, 'button primary')
-          sections.unshift(fields([['Signed package digest', digest]]), download, message)
-        } else {
-          sections.unshift(empty('The signed package digest is unavailable.'))
-        }
-      } else if (result?.signed === false) {
-        sections.unshift(badge('draft', 'Awaiting report sign-off'))
-      }
-      body.replaceChildren(...sections)
-    } catch (error) {
-      if (!signal.aborted) body.replaceChildren(empty(error instanceof Error ? error.message : 'Report preview unavailable.'))
-    }
-  }
+  const inspectReport = (row: Json) => openReport(store, detail, row)
   const hosts = rows(store.value('hosts')?.hosts)
   const graph = el('div', 'viz', empty('Preparing host and service graph…'))
   if (advanced && hosts.length) {

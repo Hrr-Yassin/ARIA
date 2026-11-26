@@ -5,7 +5,7 @@ export const views = ['overview', 'control', 'workspace', 'sessions', 'agents', 
   'infrastructure', 'settings'] as const
 export type View = typeof views[number]
 const viewReads: Record<View, SourceKey[]> = {
-  overview: ['session', 'run', 'campaign', 'budget', 'capabilities'],
+  overview: ['session', 'run', 'campaign', 'budget', 'capabilities', 'traffic', 'team'],
   control: ['session', 'policy', 'readiness', 'campaign', 'budget', 'quotes', 'team', 'operations', 'run', 'program'],
   workspace: ['session'],
   sessions: ['sessions'], agents: ['team', 'roster', 'budget', 'toolRegistry'], operations: ['operations', 'run', 'campaign'],

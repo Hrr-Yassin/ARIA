@@ -175,3 +175,9 @@ vm.createContext(context);
  assert.equal(h.state.autoReconciling,false,'Reconciliation finishes without leaving a stuck flag');
  console.log('Frontend contracts, plan rendering, approval/rejection and socket authentication passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+// Mission Control engagement path: the pure derivation runs under Node's TypeScript stripping.
+{
+ const run=require('child_process').spawnSync(process.execPath,['--experimental-strip-types','--no-warnings','tests/mission_guide_contracts.mjs'],{encoding:'utf8'});
+ process.stdout.write(run.stdout);process.stderr.write(run.stderr);
+ if(run.status!==0)process.exitCode=1;
+}

@@ -31,7 +31,7 @@ export function taskState(tasks: Json[] | null): string {
   return priority.find(state => tasks.some(task => task.state === state)) ?? 'unknown'
 }
 
-export function eventDetail(event: TimelineEvent, detail: Detail, advanced: boolean) {
+export function eventDetail(event: TimelineEvent, detail: Detail, advanced: boolean, go?: Go) {
   const data: [string, string][] = [
     ['Stage', event.stage], ['Source', { team: 'Durable team ledger', campaign: 'Campaign event ring',
       worker: 'Worker receipt store', approval: 'Current approval queue', authorization: 'Durable authorization journal', model: 'Model accounting ledger' }[event.source]],
@@ -47,8 +47,15 @@ export function eventDetail(event: TimelineEvent, detail: Detail, advanced: bool
   if (event.previous_state) data.push(['Previous state', human(event.previous_state)])
   if (event.source === 'model') data.push(['Provider', text(event.provider, 'Unknown')], ['Model', text(event.model, 'Unknown')])
   if (event.decision) data.push(['Recorded decision', human(event.decision)])
+  const target = go ? eventSources[event.source] : undefined
   detail(human(event.kind), [fields(data), ...(event.kind === 'authorization_consumed' ?
-    [el('p', 'subtle', 'This record confirms an authorization claim. Worker outcomes are shown in the receipt history.')] : [])])
+    [el('p', 'subtle', 'This record confirms an authorization claim. Worker outcomes are shown in the receipt history.')] : []),
+    ...(target && go ? [button('Open source record in ' + labels[target], () => go(target), 'button', 'chevron')] : [])])
+}
+
+/** The Mission Control view that holds each event source's authoritative record. */
+export const eventSources: Record<TimelineEvent['source'], View> = {
+  team: 'tasks', campaign: 'control', worker: 'operations', approval: 'workspace', authorization: 'operations', model: 'analytics'
 }
 
 export const admissionReasons: Record<string, string> = {
@@ -103,7 +110,7 @@ export function budgetSummary(value: Json, expanded = false) {
   return children
 }
 
-export function overview(store: MissionStore, go: Go, detail: Detail) {
+export function overview(store: MissionStore, go: Go, detail: Detail, path: HTMLElement[] = []) {
   const advanced = store.preferences.mode === 'advanced'
   const run = store.value('run') ?? {}
   const mission = object(run.mission)
@@ -164,10 +171,10 @@ export function overview(store: MissionStore, go: Go, detail: Detail) {
   const events = card('Recent events', [
     ...(store.eventError ? [el('p', 'subtle', store.eventError)] : []),
     ...(activity.length ? activity.map(event => recordButton(human(event.kind), date(event.timestamp) + ' · ' + human(event.source),
-      event.state, () => eventDetail(event, detail, advanced))) :
+      event.state, () => eventDetail(event, detail, advanced, go))) :
       [empty(!store.feed.team && !store.feed.campaign ? 'Loading event sources…' : 'No events in the retained window.')])
   ], { action: button('View timeline', () => go('events'), 'text-button', 'chevron') })
-  return [primary, stats, el('div', 'overview-grid',
+  return [primary, ...path, stats, el('div', 'overview-grid',
     el('div', 'stack', sourceCard(store, 'budget', 'Model budget', value => budgetSummary(value, advanced),
       button('Analytics', () => go('analytics'), 'text-button', 'chevron')), blockerPanel),
     el('div', 'stack', events, card('Investigation summary', [fields([
