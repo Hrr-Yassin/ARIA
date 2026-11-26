@@ -259,7 +259,8 @@ class ProfessionalReportStore:
             return await operation(db, session, state)
 
     async def _mapped(self, db, sid: str, owner: str) -> dict:
-        _, _, mapped = await application_map._load(db, sid, owner)
+        # Reports only read the map; an engagement without one must not gain an empty map row.
+        _, _, mapped = await application_map._load(db, sid, owner, create=False)
         return mapped
 
     async def create(self, sid: str, owner: str, body: DraftInput) -> dict:

@@ -131,6 +131,28 @@ class ProfessionalReports(OfflineCase):
         with self.assertRaises(ValidationError):
             DraftInput(request_id=uuid.uuid4(), template='pentest', finding_ids=['x'], observation_ids=['x'])
 
+    async def test_observation_draft_without_an_application_map_stays_readable(self):
+        from memory.application_map import ApplicationMap, application_map
+        finding = await self.seed()
+        maps = lambda: {key: row for key, row in self.bundles.items() if row.decision_type == 'application_map_private'}
+        real = ApplicationMap._load.__get__(application_map)
+        with patch('memory.application_map.application_map._load', real), \
+                patch('memory.application_map.owned_engagement', AsyncMock(return_value=self.session)):
+            # This engagement never used the application map.
+            report = (await self.reports.create('engagement', 'owner', DraftInput(
+                request_id=uuid.uuid4(), template='pentest', observation_ids=[finding['id']])))['data']
+            self.assertEqual(maps(), {}, 'Report reads must not persist an empty application map')
+            self.assertFalse((await self.reports.preview('engagement', 'owner', report['id']))['signed'])
+            self.assertIn(report['id'], [row['id'] for row in (await self.reports.list('engagement', 'owner'))['report_drafts']])
+            # Engagements that already hold the empty placeholder from earlier builds stay readable.
+            key = str(uuid.uuid5(uuid.NAMESPACE_URL, 'aria-application-map:engagement'))
+            self.bundles[key] = DecisionLog(id=key, session_id='engagement', user_id='owner',
+                                            decision_type='application_map_private', metadata_={})
+            self.assertEqual((await self.reports.preview('engagement', 'owner', report['id']))['report']['id'], report['id'])
+            _, row, state = await application_map._load(self.db, 'engagement', 'owner')
+            self.assertIs(row, self.bundles[key])
+            self.assertEqual(state['captures'], {})
+
     async def test_revoked_scope_evidence_permissions_and_finding_block_exports(self):
         finding = await self.ready()
         report = await self.create_report(finding)
