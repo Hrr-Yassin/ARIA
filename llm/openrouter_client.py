@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from config.settings import settings
 from llm.base_llm import BaseLLMClient, usage_metrics, response_schema, output_limit
+from llm.openrouter_routing import model_aliases, provider_preferences
 from llm.request_metrics import RequestMetrics, token_components
 from llm.saved_review_privacy import prepared_review, saved_review
 
@@ -111,8 +112,13 @@ def valid_generation_id(value: object) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r'gen-[A-Za-z0-9_-]{1,196}', value))
 
 
-async def fetch_generation_usage(api_key: str, generation_id: str, model: str) -> dict:
-    """Read precisely one OpenRouter generation on its original key. No content is exported."""
+async def fetch_generation_usage(api_key: str, generation_id: str, model: str,
+                                 aliases: frozenset[str] | None = None) -> dict:
+    """Read precisely one OpenRouter generation on its original key. No content is exported.
+
+    ``aliases`` are the identifiers OpenRouter may report for the requested model (see
+    ``model_aliases``); the returned record always names the requested ``model``.
+    """
     def unavailable(status: int | None = None) -> HTTPException:
         detail = {'code': 'model_provider_receipt_unavailable', 'message': 'OpenRouter usage could not be verified'}
         if status is not None:
@@ -128,7 +134,7 @@ async def fetch_generation_usage(api_key: str, generation_id: str, model: str) -
         if response.status_code != 200:
             raise unavailable(response.status_code)
         data = response.json(parse_float=Decimal)['data']
-        if data['id'] != generation_id or data['model'] != model:
+        if data['id'] != generation_id or data['model'] not in (aliases or {model}) | {model}:
             raise unavailable()
         incoming, outgoing = data['native_tokens_prompt'], data['native_tokens_completion']
         cost = Decimal(str(data['total_cost']))
@@ -168,9 +174,12 @@ class OpenRouterClient(BaseLLMClient):
                    "provider": {"allow_fallbacks": False, "require_parameters": True}}
         tariff = getattr(self, 'tariff', None)
         if tariff:
-            payload['provider'].update(only=[tariff['endpoint']], max_price={
-                'prompt': float(tariff['input_usd_per_million']),
-                'completion': float(tariff['output_usd_per_million'])})
+            try:
+                # Only the approved endpoints, in their approved order, at or below the quote ceilings.
+                payload['provider'] = provider_preferences(tariff)
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return timing.finish({'success': False, 'content': '', 'error': 'provider_route_invalid', **metrics})
+        accepted_models = model_aliases(self.model, tariff if isinstance(tariff, dict) else None)
         schema = response_schema.get()
         if schema:
             payload['response_format'] = {'type': 'json_schema', 'json_schema': {
@@ -214,8 +223,8 @@ class OpenRouterClient(BaseLLMClient):
                         metrics = {**usage_metrics(usage), **token_components(usage)}
                         metrics['provider_usage'] = provider_receipt(data)
                         reason = data['choices'][0].get('finish_reason')
-                        if data.get('model') != self.model or reason != 'stop':
-                            error = ('provider_model_mismatch' if data.get('model') != self.model else
+                        if data.get('model') not in accepted_models or reason != 'stop':
+                            error = ('provider_model_mismatch' if data.get('model') not in accepted_models else
                                      'model_output_truncated' if reason == 'length' else 'provider_response_incomplete')
                             result = {'success': False, 'content': '', 'error': error}
                         else:

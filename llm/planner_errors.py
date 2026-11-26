@@ -1,4 +1,6 @@
 """Stable public diagnostics; never expose raw provider responses or credentials."""
+import re
+
 MESSAGES = {
     'no_keys': 'No model key configured. Add a provider key or configure local-only routing.',
     'model_not_configured': 'Set LOCAL_LLM_MODEL to an installed local model.',
@@ -34,3 +36,37 @@ def budget_error(exc):
     detail = exc.detail
     code = detail.get('code') if isinstance(detail, dict) else None
     return code if isinstance(code, str) and code in MESSAGES else 'model_budget_denied'
+
+
+# Who has to act on a failed model request. Provider failures happen at or beyond the provider;
+# application failures mean ARIA built or handled the request wrongly; budget and policy failures are
+# deliberate denials before any call; configuration failures need an owner setting.
+ORIGINS = ('provider', 'model_output', 'budget', 'policy', 'configuration', 'application')
+_ORIGIN = {
+    'provider': {'rate_limited', 'provider_timeout', 'timeout', 'client_timeout', 'request_timeout', 'read_timeout',
+                 'provider_request_failed', 'provider_response_incomplete', 'provider_model_mismatch', 'all_exhausted',
+                 'empty_response', 'local_model_request_failed', 'local_model_unavailable', 'http_402'},
+    'model_output': {'model_output_truncated', 'malformed_model_output', 'invalid_planner_output'},
+    'budget': {'model_budget_exhausted', 'task_model_budget_exhausted', 'campaign_budget_exhausted',
+               'validation_budget_exhausted', 'model_accounting_inconsistent', 'campaign_budget_unavailable',
+               'model_budget_approval_required'},
+    'policy': {'model_budget_denied', 'model_provider_sharing_denied', 'saved_review_privacy_rejected',
+               'campaign_not_running', 'task_not_running'},
+    'configuration': {'no_keys', 'no_key', 'no_candidates', 'model_not_configured', 'model_tariff_missing',
+                      'model_tariff_invalid', 'provider_route_invalid', 'http_401', 'http_403', 'http_404'},
+    'application': {'provider_authorization_or_storage_unavailable'},
+}
+_BY_CODE = {code: origin for origin, codes in _ORIGIN.items() for code in codes}
+
+
+def failure_origin(code) -> str | None:
+    """Classify a stable error code; ``None`` for success or an unrecognized code."""
+    if not isinstance(code, str) or not code:
+        return None
+    if code in _BY_CODE:
+        return _BY_CODE[code]
+    if re.fullmatch(r'http_5[0-9]{2}', code):
+        return 'provider'
+    if re.fullmatch(r'http_4[0-9]{2}', code):
+        return 'application'      # a request the provider could not accept: serialization or contract fault
+    return None
