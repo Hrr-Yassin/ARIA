@@ -1,11 +1,12 @@
 import { ApiError, type Json, type Page, type Slot, type SourceKey, type TimelineEvent, clearDiagnostics, eventPage, object, read,
   request, rows, signIn, sources, strings, text, token } from './api'
 
-export const views = ['overview', 'workspace', 'sessions', 'agents', 'tasks', 'communication', 'operations', 'events', 'asset-graph', 'exploration-graph', 'traffic', 'investigation', 'analytics',
+export const views = ['overview', 'control', 'workspace', 'sessions', 'agents', 'tasks', 'communication', 'operations', 'events', 'asset-graph', 'exploration-graph', 'traffic', 'investigation', 'analytics',
   'infrastructure', 'settings'] as const
 export type View = typeof views[number]
 const viewReads: Record<View, SourceKey[]> = {
   overview: ['session', 'run', 'campaign', 'budget', 'capabilities'],
+  control: ['session', 'policy', 'readiness', 'campaign', 'budget', 'quotes', 'team', 'operations', 'run', 'program'],
   workspace: ['session'],
   sessions: ['sessions'], agents: ['team', 'roster', 'budget', 'toolRegistry'], operations: ['operations', 'run', 'campaign'],
   tasks: ['team', 'roster', 'budget'], communication: ['team'],
@@ -491,7 +492,7 @@ export class MissionStore {
     }
   }
 
-  async control(action: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject', id?: string) {
+  async control(action: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject' | 'restart' | 'start', id?: string, body?: Json) {
     if (this.action || !this.sid) return
     const signal = this.signal
     const sid = encodeURIComponent(this.sid)
@@ -501,10 +502,10 @@ export class MissionStore {
     this.onChange()
     try {
       const response = await request('/api/pentest/' + sid + '/' + route, { method: 'POST', signal,
-        data: action === 'reject' ? { action_id: id, decision: 'reject' } : undefined })
+        data: action === 'reject' ? { action_id: id, decision: 'reject' } : action === 'start' ? body ?? {} : undefined })
       const received = action === 'reject' ? response?.status === 'recorded' && response.decision === 'reject' :
         action === 'stop' ? ['stopped', 'cancellation_pending'].includes(text(response?.status)) :
-          (action === 'resume' ? ['scheduled', 'starting', 'running'] :
+          (['resume', 'restart', 'start'].includes(action) ? ['scheduled', 'starting', 'running', 'paused'] :
             ['pausing', 'paused', 'cancelling', 'cancelled', 'failed', 'completed', 'stopped']).includes(text(response?.state))
       if (!received) throw new ApiError(502, 'The server did not confirm the operator request.')
       if (!signal.aborted) {
@@ -519,7 +520,7 @@ export class MissionStore {
         this.action = ''
         // A read begun before this mutation may still be in flight. Let it settle
         // before requesting the post-action records instead of deduplicating into it.
-        await Promise.all(['run', 'campaign', 'operations'].map(key => this.inFlight.get(key + ':' + this.sid)))
+        await Promise.all(['run', 'campaign', 'operations', 'policy'].map(key => this.inFlight.get(key + ':' + this.sid)))
         if (!signal.aborted) await this.refresh(true)
       }
     }

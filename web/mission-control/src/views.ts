@@ -10,10 +10,10 @@ type ReplayWindow = { records: TimelineEvent[]; capturedAt: number; campaignId: 
 
 export type Filters = { sessionQuery: string; sessionState: string; sessionDate: string; role: string; run: string;
   task: string; taskState: string; taskLayout: string; findingState: string; findingQuery: string; eventQuery: string; eventSource: string; replay: ReplayWindow | null; replayIndex: number;
-  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string }
+  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string; decision: string }
 export const defaultFilters = (): Filters => ({ sessionQuery: '', sessionState: '', sessionDate: '', role: '', run: '',
   task: '', taskState: '', taskLayout: 'table', findingState: '', findingQuery: '', eventQuery: '', eventSource: '', replay: null, replayIndex: 0, renderer: 'canvas',
-  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '' })
+  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '', decision: '' })
 
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort()
 function filterText(label: string, value: string, key: string, update: (value: string) => void) {
@@ -531,7 +531,37 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
       ] : [empty('No recorded tasks match these filters.')]),
     ], queued.length ? selectReviews : undefined)]
   }
+  const topologyRoot = el('div', 'topology')
+  topologyRoot.setAttribute('aria-describedby', 'topology-legend')
+  if (ledger) lazy(topologyRoot, async () => {
+    const module = await import('./topology')
+    if (!topologyRoot.isConnected) return
+    const topology = module.deriveTopology(tasks, roster)
+    const motion = store.preferences.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    return module.mountTopology(topologyRoot, topology, { motion, inspect: role => {
+      const summary = topology.roles.find(item => item.role === role)
+      if (!summary) return
+      const links = topology.links.filter(link => link.source === role || link.target === role)
+      detail(summary.label, [
+        el('div', 'status-pair', badge(summary.state, human(summary.state)),
+          badge(summary.registered ? 'available' : 'unavailable', summary.registered ? 'Registered role' : 'Not registered')),
+        fields(Object.entries(summary.counts).map(([state, total]) => [human(state), String(total)] as [string, string])),
+        el('h3', '', 'Recorded handoffs'),
+        links.length ? fields(links.map(link => [(link.source === role ? 'To ' + human(link.target) : 'From ' + human(link.source)),
+          human(link.kind) + ' · ' + link.count + (link.active ? ' · consuming task running' : '')] as [string, string])) :
+          empty('No recorded handoff for this role.'),
+        el('h3', '', 'Tasks'),
+        summary.tasks.length ? el('div', 'stack', ...summary.tasks.slice(0, 30).map(task => recordButton(taskTitle(task),
+          text(task.reason, date(task.created_at)), task.state, () => inspectTask(task)))) : empty('No task assigned to this role.')])
+    } })
+  })
   return [
+    ...(mode === 'agents' ? [card('Live agent topology', [
+      ledger ? topologyRoot : (status(store.slot('team')) ?? empty('Loading the team ledger…')),
+      Object.assign(el('p', 'subtle topology-legend', 'Ring segments show each role\'s tasks by state. Arrows from the coordinator are assignments; ' +
+        'curved arrows are dependency handoffs between roles; dotted curves join roles citing the same evidence. ' +
+        'A pulsing halo or flowing edge means a task is running now.'), { id: 'topology-legend' })
+    ], { id: 'live-topology' })] : []),
     card('Recorded orchestration', [
       el('div', 'filter-grid',
         filterSelect('Agent', unique([...roster.map(row => text(row.id)), ...tasks.map(task => text(task.owner_role))]), filters.role,
@@ -601,11 +631,13 @@ export function operations(store: MissionStore, detail: Detail) {
   const command = (row: Json) => detail('Recorded command', [recordFields(row,
     ['tool', 'state', 'duration_ms', 'agent', ...(advanced ? ['id'] : [])]),
     fields([['Recorded', date(row.timestamp)], ['Sanitized output', row.http_status ? 'HTTP status ' + String(row.http_status) : 'No public output recorded']])])
-  const action = (method: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject', id?: string) => {
+  const action = (method: 'pause' | 'resume' | 'cancel' | 'stop' | 'reject' | 'restart', id?: string) => {
     const sid = store.sid
-    const title = { pause: 'Pause campaign', resume: 'Resume campaign', cancel: 'Cancel campaign', stop: 'Stop bounded run', reject: 'Reject proposal' }[method]
+    const title = { pause: 'Pause campaign', resume: 'Resume campaign', cancel: 'Cancel campaign', stop: 'Stop bounded run', reject: 'Reject proposal',
+      restart: 'Restart campaign' }[method]
     detail(title, [el('p', '', method === 'reject' ? 'Reject this pending proposal for the selected session?' :
       method === 'resume' ? 'Resume this existing campaign? The server may schedule execution under the existing scope, approval and budget limits.' :
+        method === 'restart' ? 'Start a new campaign with the previous goal and limits? The current scope, profile and budget are bound afresh.' :
         'Send this containment request for the selected session? Server records will show the resulting state.'),
       button(title, () => {
         document.querySelector<HTMLDialogElement>('#inspector')?.close()
@@ -614,15 +646,13 @@ export function operations(store: MissionStore, detail: Detail) {
       }, 'button danger')], true)
   }
   const controls = el('div', 'toolbar')
-  if (store.slot('campaign').state === 'available' && campaignState === 'paused') {
-    controls.append(button('Resume campaign', () => action('resume')))
-  }
-  if (store.slot('campaign').state === 'available' && ['scheduled', 'starting', 'running'].includes(campaignState)) {
-    controls.append(button('Pause campaign', () => action('pause')))
-  }
-  if (store.slot('campaign').state === 'available' && ['scheduled', 'starting', 'running', 'pausing', 'paused'].includes(campaignState)) {
-    controls.append(button('Cancel campaign', () => action('cancel'), 'button danger'))
-  }
+  // The server declares which controls its supervisor accepts in the current state.
+  const declared = object(campaign?.controls)
+  const offered = (name: string) => store.slot('campaign').state === 'available' && object(declared?.[name])?.allowed === true
+  if (offered('resume')) controls.append(button('Resume campaign', () => action('resume')))
+  if (offered('pause')) controls.append(button('Pause campaign', () => action('pause')))
+  if (offered('cancel')) controls.append(button('Cancel campaign', () => action('cancel'), 'button danger'))
+  if (offered('restart')) controls.append(button('Restart campaign', () => action('restart')))
   if (store.slot('run').state === 'available' && store.slot('campaign').state === 'not_started' && run?.active === true) {
     controls.append(button('Stop bounded run', () => action('stop'), 'button danger'))
   }

@@ -1,7 +1,8 @@
 export type Json = Record<string, unknown>
 export type SourceKey = 'sessions' | 'profile' | 'session' | 'run' | 'campaign' | 'campaignHistory' | 'budget' |
   'capabilities' | 'roster' | 'team' | 'operations' | 'research' | 'verification' | 'findings' |
-  'hosts' | 'appMap' | 'reports' | 'health' | 'ready' | 'providers' | 'toolRegistry' | 'toolRestrictions' | 'traffic'
+  'hosts' | 'appMap' | 'reports' | 'health' | 'ready' | 'providers' | 'toolRegistry' | 'toolRestrictions' | 'traffic' |
+  'policy' | 'readiness' | 'quotes' | 'program'
 export type DataState = 'loading' | 'available' | 'not_started' | 'stale' | 'unavailable' | 'denied'
 export type Slot = { state: DataState; value: Json | null; at?: number; issue?: string }
 
@@ -71,13 +72,22 @@ export const sources: Record<SourceKey, Definition> = {
   reports: { url: id => '/api/report/' + id + '/drafts', valid: list('report_drafts') },
   health: { url: () => '/api/health', valid: field('status'), global: true },
   ready: { url: () => '/api/ready', valid: value => typeof value.database === 'boolean', global: true, degraded: true },
-  providers: { url: () => '/api/v8/llm-status', valid: list('keys'), global: true }
+  providers: { url: () => '/api/v8/llm-status', valid: list('keys'), global: true },
+  policy: { url: id => '/api/engagements/' + id + '/policy', valid: value =>
+    value.schema === 'aria.policy.effective.v1' && list('operations')(value) && map('profile')(value) && map('model')(value) },
+  readiness: { url: id => '/api/sessions/' + id + '/tool-readiness', valid: value =>
+    list('capabilities')(value) && field('worker_status')(value) && map('lifecycle_summary')(value) },
+  quotes: { url: id => '/api/team/' + id + '/model-budget', valid: value => map('limits')(value) && map('configured_selection')(value) },
+  program: { url: id => '/api/programs/' + id + '/history', valid: value => list('history')(value) && map('policy')(value) &&
+    value.discovery_authorizes_testing === false }
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly requestId?: string) {
+  /** ``detail`` is the server's structured refusal (code, identifiers), when it sent one. */
+  constructor(readonly status: number, message: string, readonly requestId?: string, readonly detail?: Json | null) {
     super(message)
   }
+  get code(): string { return text(this.detail?.code) }
 }
 const errorLabels: Record<number, string> = {
   400: 'The server rejected the request.', 401: 'Sign-in expired.', 403: 'Access was denied.',
@@ -149,7 +159,7 @@ async function receive<T>(path: string, opts: Options, accept: string,
       const message = response.status === 403 && detail?.code === 'capability_blocked' ? 'The owner blocked this capability for the engagement.' :
         response.status === 409 && detail?.code === 'har_integrity_invalid' ? 'Saved HAR capture failed integrity validation.' :
         explain(raw) ?? errorLabels[response.status] ?? 'The API is temporarily unavailable.'
-      throw new ApiError(response.status, message, requestId)
+      throw new ApiError(response.status, message, requestId, detail)
     }
     return await decode(response, requestId)
   } catch (error) {
@@ -196,8 +206,15 @@ export async function read(key: SourceKey, sid: string, signal?: AbortSignal): P
       key === 'budget' && rows(value.attempts).some(attempt => typeof attempt.session_id === 'string' && attempt.session_id !== sid))) {
     throw new ApiError(502, 'The API record did not match its expected schema.')
   }
-  return key === 'campaign' && value?.state === 'not_started' ? null : value
+  if (key === 'campaign' && value?.state === 'not_started') {
+    campaignAbsence.set(sid, value)       // views treat "no campaign" as absent; its declared controls are kept here
+    return null
+  }
+  if (key === 'campaign') campaignAbsence.delete(sid)
+  return value
 }
+/** The server's not-started campaign view (with its declared controls), per session. */
+export const campaignAbsence = new Map<string, Json>()
 
 type LedgerSource = 'team' | 'campaign'
 export type TimelineEvent = {

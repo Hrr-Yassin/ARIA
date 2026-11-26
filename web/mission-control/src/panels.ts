@@ -7,7 +7,7 @@ export type Go = (view: View) => void
 export type Lazy = (node: HTMLElement, mount: () => Promise<(() => void) | undefined>) => void
 export const labels: Record<View, string> = {
   'asset-graph': 'Asset Graph', 'exploration-graph': 'Exploration Graph', traffic: 'Traffic',
-  overview: 'Mission Control', workspace: 'Workspace', sessions: 'Sessions', agents: 'Agents', tasks: 'Tasks', communication: 'Communication', operations: 'Operations', events: 'Events',
+  overview: 'Mission Control', control: 'Control Center', workspace: 'Workspace', sessions: 'Sessions', agents: 'Agents', tasks: 'Tasks', communication: 'Communication', operations: 'Operations', events: 'Events',
   investigation: 'Investigation', analytics: 'Analytics', infrastructure: 'Infrastructure', settings: 'Settings'
 }
 
@@ -61,6 +61,7 @@ export const admissionReasons: Record<string, string> = {
   accounting_stopped: 'Accounting has stopped.',
   model_provider_sharing_denied: 'Application data policy denies provider sharing.',
   model_provider_sharing_unavailable: 'The saved application data policy is unavailable.',
+  profile_model_sharing_denied: 'The authorization profile does not share engagement data with model providers.',
   model_tariff_missing: 'The configured model requires an approved tariff.',
   model_tariff_invalid: 'The configured OpenRouter quote requires review.'
 }

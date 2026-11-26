@@ -7,6 +7,7 @@ import { agents, analytics, defaultFilters, events, infrastructure, investigatio
 import { knowledgeView } from './knowledge-view'
 import { workspace, syncWorkspace } from './workspace'
 import { profilePanel } from './profiles'
+import { control } from './control'
 
 const root = document.querySelector<HTMLElement>('#app')!
 const content = el('main', 'content')
@@ -109,6 +110,7 @@ sessionPicker.addEventListener('change', () => { if (sessionPicker.value) store.
 
 const subtitles: Record<View, string> = {
   overview: 'Mission status, resource limits, and retained activity',
+  control: 'Operate the campaign and see what policy, adapters, budget and provider allow now — and why not',
   workspace: 'Research chat, proposal review, and existing operational settings',
   sessions: 'Find and organize engagement records',
   agents: 'Recorded specialist assignments, dependencies, and evidence',
@@ -258,6 +260,7 @@ function render() {
       empty(waiting ? 'Retrieving the session index.' : 'Choose a session to view mission records.'),
       waiting ? null : button('Open Sessions', () => go('sessions'), 'button primary'))]
   } else if (current === 'overview') nodes = overview(store, go, detail)
+  else if (current === 'control') nodes = control(store, detail, go, filters, queueRender)
   else if (current === 'workspace') nodes = workspace(store)
   else if (current === 'sessions') nodes = sessions(store, detail, filters, queueRender)
   else if (current === 'agents') nodes = agents(store, detail, go, lazy, filters, queueRender)

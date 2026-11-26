@@ -32,6 +32,8 @@ const paths: Record<string, string> = {
   analytics: 'M4 4v16h16M8 16v-4m4 4V8m4 8V5',
   infrastructure: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.1M7 17h.1',
   settings: 'M4 6h16M4 12h16M4 18h16M9 3v6m6 0v6m-6 0v6',
+  control: 'M12 3v3m0 12v3M3 12h3m12 0h3M7.8 7.8l2.1 2.1m4.2 4.2 2.1 2.1m0-8.4-2.1 2.1m-4.2 4.2-2.1 2.1M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
+  play: 'M7 5v14l11-7z', pause: 'M8 5v14M16 5v14', stop: 'M6 6h12v12H6z', restart: 'M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5',
   refresh: 'M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-2l2 6M4 12l2 6a8 8 0 0 0 13-2',
   chevron: 'm9 6 6 6-6 6', close: 'm6 6 12 12M18 6 6 18', plus: 'M12 5v14M5 12h14',
   clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
