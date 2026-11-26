@@ -196,7 +196,7 @@ def render():
       owner account and opened all ten views. It recorded zero uncaught page errors, server failures or write attempts beyond sign-in.
       The browser's transport was read-only after sign-in. {link(EVIDENCE / owner['screenshots'][0], 'Workstation overview screenshot')}
       · {link(EVIDENCE / owner['screenshots'][1], 'Workstation workspace screenshot')}</p>
-      <p>{link(ROOT / 'docs/mission-control-contracts.md', 'Frontend and backend contract matrix')}</p>""")
+      <p>{link(ROOT / 'docs/ARIA-DEVELOPER.md', 'ARIA developer guide')}</p>""")
     corrections = section('Continuation and reproduced corrections', table(
       ('Requirement', 'Previous state / reproduced defect', 'Correction and evidence'), [
         ('MC-02 · shared workspace', 'The research document opened outside the shared shell.',

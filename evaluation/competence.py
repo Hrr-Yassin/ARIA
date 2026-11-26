@@ -31,7 +31,7 @@ def digest(value: object) -> str:
 def load_cases(path: Path) -> dict:
     """Check the frozen file bytes before evaluating any implementation."""
     lock = json.loads((FIXTURES / 'manifest.json').read_text())
-    freeze_path=Path('docs/competence/benchmark-freeze.json')
+    freeze_path = FIXTURES / 'benchmark-freeze.json'
     if freeze_path.exists():
         freeze=json.loads(freeze_path.read_text())
         if hashlib.sha256((FIXTURES/'manifest.json').read_bytes()).hexdigest()!=freeze['case_manifest_sha256']:

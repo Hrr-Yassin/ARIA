@@ -17,7 +17,7 @@ Historical Community2025.2 runtime validation is retained in the release registe
 The current competence audit recompiles against the pinned2025.2Montoya API and
 exercises the Java protocol with a controlled sender. It does not repeat target
 requests. The Fedora desktop launcher currently references an absent JAR; current
-desktop compatibility remains BLOCKED. See [actual coverage](../docs/competence/burp.json).
+desktop compatibility remains BLOCKED. See [actual coverage](../evaluation/fixtures/competence/burp.json).
 Feature gates are not changed by compilation or this audit.
 
 When staging validation is ready, configure `BURP_COMMUNITY_ENABLED=true` and a

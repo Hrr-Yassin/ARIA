@@ -203,8 +203,8 @@ pre, code {{ overflow-wrap:anywhere; white-space:pre-wrap; }} .scroll {{ overflo
 <h2>Reference and architecture</h2>
 <p>ARTEX documents typed asset and exploration graphs, evidence links, traffic records and usage supervision. ARIA represents those concepts as read-oriented views with shared record IDs, relationship reasons and visible missing references. FastAPI added a versioned owner-only traffic read endpoint. Existing database tables, report authority and accounting services supply the data. The frontend uses the native Mission Control shell and existing SVG renderer.</p>
 <ul><li><a href="https://github.com/BaaRai/ARTEX#how-it-works">ARTEX documentation</a></li>
-<li><a href="../docs/artex-aria-comparison.md">Initial feature comparison</a></li>
-<li><a href="../docs/artex-inspired-architecture.md">ARIA architecture and acceptance contracts</a></li></ul>
+<li><a href="../docs/ARIA-GUIDE.md#how-aria-works">ARIA project architecture</a></li>
+<li><a href="../docs/ARIA-DEVELOPER.md#consciousness">ARIA evidence and interface contracts</a></li></ul>
 <h2>Requirement evidence</h2>
 <div class="scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">Status</th><th scope="col">Evidence and open work</th></tr></thead>
 <tbody>{requirement_table}</tbody></table></div>

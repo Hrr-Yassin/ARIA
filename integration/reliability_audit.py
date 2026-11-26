@@ -21,6 +21,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / '.local-lab/operational-reliability'
+OWNER_DECISION = Path('integration/fixtures/operational-reliability-owner-decision.json')
+HISTORICAL_DOCS_REVISION = 'a7203e84e963e1a77c0dc2e355f0cb737d134acb'
 REGRESSION_RUN = 'resume-cycle11'
 WORKER_VALIDATION = 'resume-cycle12'
 CURRENT_VALIDATION = 'resume-cycle13'
@@ -70,8 +72,15 @@ REFERENCES = {
  'P12-01': ('docs/operational-roadmap.md docs/aria-agent-intelligence-evaluation.md', ''),
  'P13-01': ('integration/supervised_lab_validation.py docs/aria-supervised-lab-run-card.md', 'tests/test_supervised_lab_validation.py'),
  'P14-01': ('docs/aria-8-5-operational-validation-program.md', ''),
- 'P14-02': ('integration/reliability_endurance.py docs/operational-reliability-owner-decision.json', 'tests/test_endurance_evidence.py'),
+ 'P14-02': (f'integration/reliability_endurance.py {OWNER_DECISION.as_posix()}', 'tests/test_endurance_evidence.py'),
 }
+HISTORICAL_DOCS = frozenset(
+    ref
+    for implementation, tests in REFERENCES.values()
+    for ref in (implementation + ' ' + tests).split()
+    if ref.startswith('docs/') and ref.endswith('.md')
+) | {'docs/operational-reliability-outage.md'}
+
 OPEN_LIMITATIONS = {
  'P02-03': 'Accounting/timing contracts verified with offline transport fixtures. No paid-provider latency/availability claim; actual charges remain unavailable unless returned by the provider. P06 records bounded cross-layer cohorts;full owner end-to-end latency remains unavailable.',
  'P05-01': 'Existing gates,metadata preflight and expiry remain verified. Current controller deployment has its own source/build record. Expiry blocks without decision/dispatch/replan;no TTL,policy,tool,privilege or budget change.',
@@ -97,6 +106,25 @@ def read_json(path):
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def historical_doc_sha256(ref: str) -> str:
+    try:
+        content = subprocess.check_output(
+            ['git', 'show', f'{HISTORICAL_DOCS_REVISION}:{ref}'],
+            cwd=ROOT,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'Missing historical audit reference: {ref}') from exc
+    return hashlib.sha256(content).hexdigest()
+
+
+def audit_reference_link(ref: str) -> str:
+    label = escape(ref)
+    if ref in HISTORICAL_DOCS:
+        return f'<code>{label}</code> (historical)'
+    return f'<a href="../{label}">{label}</a>'
 
 
 def stats(values):
@@ -188,14 +216,16 @@ def requirements():
         if field('Status') == 'DEFERRED_BY_OWNER':
             if rid not in {'P08-04','P14-02'}:
                 raise ValueError('Owner deferral applies only to the recorded eight-hour requirement')
-            path = ROOT / 'docs/operational-reliability-owner-decision.json'
+            path = ROOT / OWNER_DECISION
             if not path.is_file() or path.is_symlink():
                 raise ValueError('Missing explicit owner deferral evidence')
             validate_owner_deferral(read_json(path))
         implementation, tests = REFERENCES[rid]
         refs = implementation.split() + tests.split()
         for ref in refs:
-            if not (ROOT / ref).exists():
+            if ref in HISTORICAL_DOCS:
+                historical_doc_sha256(ref)
+            elif not (ROOT / ref).exists():
                 raise ValueError('Missing audit reference: ' + ref)
         confidence, confidence_basis = requirement_confidence(rid,field('Status'))
         result.append({'requirement_id': rid, 'title': title, 'status': field('Status'),
@@ -513,7 +543,7 @@ def main():
             duration_status[duration] = result['status']
             if result['status'] == 'VERIFIED':
                 validations[name] = validate_endurance(path, {'4h':14400,'8h':28800}[duration])
-    owner_decision = validate_owner_deferral(read_json(ROOT / 'docs/operational-reliability-owner-decision.json'))
+    owner_decision = validate_owner_deferral(read_json(ROOT / OWNER_DECISION))
     if duration_status['8h'] == 'VERIFIED':
         raise ValueError('The current owner-deferred audit must not relabel a completed eight-hour result')
     duration_status['8h'] = 'DEFERRED_BY_OWNER'
@@ -600,7 +630,7 @@ def main():
         EVIDENCE / 'provider-timing-cycle8/review-timing-fixtures.jsonl',
         EVIDENCE / LAB_OBSERVATION, EVIDENCE / REGRESSION_RUN / 'owner-health-readonly.json',
         EVIDENCE / 'controller-deployment-cycle10.json', EVIDENCE / LAB_RUN / 'result.json',
-        ROOT / 'GOALS.md', ROOT / 'PLANS.md', ROOT / 'docs/operational-reliability-measurements.md',
+        ROOT / 'GOALS.md', ROOT / 'PLANS.md',
         ROOT / 'integration/reliability_audit.py', ROOT / 'tests/test_reliability_audit.py']
     provenance_paths += [EVIDENCE / VISIBLE_RUN / name for name in visible['screenshots']]
     provenance_paths += [EVIDENCE / STREAM_RUN / name for name in ('result.json', 'source-manifest.json',
@@ -639,7 +669,7 @@ def main():
         'deploy/lab/aria-fedora.service.in','deploy/aria.service','tests/test_lab_startup.py',
         'tests/test_simulation_clock.py','tests/endurance_harness.py','integration/test_endurance_postgres.py',
         'integration/reliability_endurance.py','integration/reliability_endurance_evidence.py',
-        'tests/test_endurance_evidence.py','docs/operational-reliability-outage.md')]
+        'tests/test_endurance_evidence.py')]
     provenance_paths += [EVIDENCE / AUDIT_VALIDATION / name for name in (
         'entry-provenance.json','audit-before.log','audit-focused.log','source-manifest.json')]
     provenance_paths += [EVIDENCE / CLOCK_VALIDATION / name for name in (
@@ -647,8 +677,7 @@ def main():
     provenance_paths += [EVIDENCE / METADATA_VALIDATION / name for name in (
         'current-revision-observation.json','requirement-contracts-before.json',
         'requirement-contracts-after.json','metadata-contracts.log','source-manifest.json')]
-    provenance_paths += [ROOT / name for name in ('docs/operational-reliability-owner-decision.json',
-        'docs/operational-roadmap.md')]
+    provenance_paths.append(ROOT / OWNER_DECISION)
     provenance_paths += [EVIDENCE / DEFERRAL_VALIDATION / name for name in (
         'owner-deferral-preflight.json','owner-current-readonly.json','original-requirement-contracts.json',
         'deferral-before.log','deferral-audit.log')]
@@ -659,7 +688,7 @@ def main():
     provenance_paths += [ROOT / name for name in ('memory/session_manager.py','memory/database_models.py',
         'deploy/lab/observe_infrastructure.py','tests/test_session_cache_recovery.py',
         'tests/test_infrastructure_observer.py','integration/infrastructure_recovery.py',
-        'integration/test_infrastructure_recovery.py','docs/operational-infrastructure-reliability.md',
+        'integration/test_infrastructure_recovery.py',
         'deploy/lab/aria-infrastructure-observer.service.in','deploy/lab/aria-infrastructure-observer.timer.in')]
     provenance_paths += [EVIDENCE / run / name for run in ('infrastructure-0a1c5898bdde','infrastructure-ebd7dfca1e7b')
                         for name in ('summary.json','tests.log')]
@@ -682,8 +711,7 @@ def main():
         'integration/agent_intelligence.py','integration/supervised_lab_validation.py',
         'tests/test_agent_intelligence.py','tests/test_agent_public_rejections.py','tests/test_supervised_lab_validation.py',
         'agents/base_agent.py','agents/recon_agent.py','agents/scan_agent.py','llm/planner_errors.py',
-        'tests/test_discovery_prompt_boundaries.py','agents/web_intel_agent.py','docs/aria-agent-intelligence-evaluation.md',
-        'docs/aria-supervised-lab-run-card.md','docs/aria-8-5-operational-validation-program.md')]
+        'tests/test_discovery_prompt_boundaries.py','agents/web_intel_agent.py')]
     for name, validation in validations.items():
         provenance_paths += [EVIDENCE/name/path for path in validation['sha256']]
     matrix = {'schema': 'aria.operational.acceptance.v1', 'generated_at': datetime.now(timezone.utc).isoformat(),
@@ -710,6 +738,10 @@ def main():
         'historical_original_build': read_json(EVIDENCE / 'live-build-observation.json'),
         'current_revision_observation': read_json(EVIDENCE / METADATA_VALIDATION / 'current-revision-observation.json'),
         'evidence_sha256': {str(p.relative_to(ROOT)): sha(p) for p in provenance_paths},
+        'historical_documentation': {
+            'revision': HISTORICAL_DOCS_REVISION,
+            'sha256': {ref: historical_doc_sha256(ref) for ref in sorted(HISTORICAL_DOCS)},
+        },
         'requirements': reqs, 'endurance': endurance,
         'endurance_clock_observations': {item['run']:endurance_clock_context(item['result'])
             for item in endurance+[{'run':active_name,'result':active_endurance}]},
@@ -755,7 +787,7 @@ def main():
     revision = matrix['current_revision_observation']
     revision_relation = ('Remote observation unavailable.' if revision['remote_head'] is None else 'Local and remote revisions matched at this observation.' if revision['remote_matches_local_head'] else 'Local and remote revisions differ at this observation.')
     sections[-1] = sections[-1].replace('</section>', '<p>Read-only revision observation at '+escape(revision['observed_at'])+': local HEAD <code>'+escape(revision['head'])+'</code>; origin branch HEAD <code>'+escape(revision.get('remote_head') or 'Unavailable')+'</code>. Local ahead commits: '+escape(str(revision.get('local_ahead_commits','Unavailable')))+'; remote ahead commits: '+escape(str(revision.get('remote_ahead_commits','Unavailable')))+'. '+escape(revision_relation)+' The observed owner build matched the unsigned source fingerprint; no remote publish occurred.</p></section>')
-    section('Actual architecture', '<div class="flow"><b>Browser objective / controls</b> → <b>Owned FastAPI routes</b> → <b>AutonomousEngine / campaign supervisor</b><br>↘ strict planner / review ↔ model pool → conservative attempt ledger<br>↘ TeamCoordinator → existing six specialists → attributed AgentResult → owner review<br>↘ exact command authorization → durable WorkerJobs → independent isolated worker policy<br>↘ PostgreSQL checkpoints / task events / research / encrypted review journal → read-only mission projection → REST / sequenced WebSocket → browser</div><p>These are source call paths, with component evidence boundaries documented in <a href="../docs/operational-reliability-baseline.md">architecture inventory</a> and <a href="../docs/operational-reliability-coordination.md">coordination inventory</a>. Specialist analysis proposes; it does not grant execution or verification.</p>')
+    section('Actual architecture', '<div class="flow"><b>Browser objective / controls</b> → <b>Owned FastAPI routes</b> → <b>AutonomousEngine / campaign supervisor</b><br>↘ strict planner / review ↔ model pool → conservative attempt ledger<br>↘ TeamCoordinator → existing six specialists → attributed AgentResult → owner review<br>↘ exact command authorization → durable WorkerJobs → independent isolated worker policy<br>↘ PostgreSQL checkpoints / task events / research / encrypted review journal → read-only mission projection → REST / sequenced WebSocket → browser</div><p>These are source call paths, with component evidence boundaries summarized in the <a href="../docs/ARIA-DEVELOPER.md#awareness">developer guide</a>. Historical reference labels identify documents at Git revision <code>'+HISTORICAL_DOCS_REVISION+'</code>. Specialist analysis proposes; it does not grant execution or verification.</p>')
     section('Workflow states', '<div class="flow">planning → waiting for exact approval → executing → durable observation → strict review → bounded completion<br>↘ blocked / budget exhausted / paused / cancellation pending / cancelled / failed (exact reasons)<br>bounded completion + unfinished durable tasks → work pending; missing completion evidence or ledger → blocked<br>unknown prior outcome → reconcile; no automatic sensitive replay</div><p>Phase position does not prove phase completion. Discovery can legitimately stop after the two required observations; optional follow-up hypotheses do not require more operations. Cancelled and failed work remain visible.</p>')
     defects = [
       ('Clean host shutdown followed by repeated API startup with stopped PostgreSQL/Redis', 'Separate ordered dependency unit,read-only readiness and5attempts/300s; actual API restart preserves container helpers', 'deploy/lab templates; wait_dependencies.py; outage/recovery/restart evidence'),
@@ -883,7 +915,7 @@ def main():
     section('Separate visible laboratory acceptance', '<p>Actual owner deployment,headless=False and chromium_sandbox=True. Normal graphical login,session selection,start,reload,dashboard and evidence navigation; no request-API substitution. An immediate graphical start response returned a new blocked run,then the normal UI loaded its exact objective and model_budget_denied terminal. Later read-only durable evidence matches the same identity,reason and objective. No WebSocket terminal was emitted because admission stopped before the loop; no event is invented. Budget before/after remains7calls/99972reservedtokens;zero new provider attempts,jobs,authorizations or decisions.</p><p>This satisfies only the unchanged objective/limit/blocker-stop criterion. Completion=false;port-discovery and HTTP-response observations remain missing. Original expired proposal remains untouched;no pricing reapproval or automatic retry. The pre-settling immediate workspace screenshot is not current-reason proof;the settled dashboard and bound durable status are used. Current graphical captures are retained privately;the images above belong to synthetic cohorts.</p><pre>'+escape(json.dumps(live,indent=2))+'</pre>'+owner_panels)
     req_rows = []
     for r in reqs:
-        links = ' '.join('<a href="../' + escape(p) + '">' + escape(p) + '</a>' for p in r['implementation_reference'] + r['test_reference'])
+        links = ' '.join(audit_reference_link(p) for p in r['implementation_reference'] + r['test_reference'])
         req_rows.append([escape(r['requirement_id']), '<span class="' + ('pass' if r['status'] == 'VERIFIED' else 'open') + '">' + escape(r['status']) + '</span>', links, escape(r['actual_evidence']), escape(r['remaining_limitations']), '<strong>'+escape(r['confidence'])+'</strong><p>'+escape(r['confidence_basis'])+'</p>'])
     section('Requirement-by-requirement audit', '<p>Confidence is a qualitative review of the stated evidence scope, not an operational readiness score or independent attestation.</p>'+table(['ID', 'Status', 'Implementation / tests', 'Actual evidence', 'Remaining limitations', 'Confidence and evidence scope'], req_rows))
     section('Remaining blockers and recommendations', '<p>Operational8hours/day,5days/week capability remains unproven. No paid-provider reliability,successful current live discovery or five-day schedule has been demonstrated by synthetic duration tests.</p><ol>' + ''.join('<li><strong>' + escape(rid) + '</strong>: ' + escape(OPEN_LIMITATIONS[rid]) + '</li>' for rid in matrix['unverified_requirements']) + '</ol><p>Full mission acceptance requires every recorded mandatory requirement VERIFIED. The explicit owner decision permits only the Phase09 engineering audit to close with its disclosed8h deferral. Deferred,blocked and untested durations never pass;new phases10–14 remain visible. Broader operational capability requires separate authorized live evidence.</p>')

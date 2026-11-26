@@ -183,7 +183,7 @@ def collect(evidence: Path, follow_up: Path | None = None) -> dict:
         source_evidence[str(old_root/name)]=sha(old_root/name)
     metadata={}
     for name in ('agents','burp','causes','model-protocol','reviewer-packet','benchmark-freeze'):
-        path=Path('docs/competence')/(name+'.json')
+        path = Path('evaluation/fixtures/competence') / (name + '.json')
         metadata[name]=json.loads(path.read_text());source_evidence[str(path)]=sha(path)
     for name in ('tool-inventory','model-reconciliation'):
         path=evidence/('tool-inventory-complete.json' if name=='tool-inventory' else name+'.json')

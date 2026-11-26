@@ -134,7 +134,7 @@ def run(output: Path) -> int:
     classes=output/'classes';classes.mkdir()
     artifact=ROOT/'.local-lab/burpsuite-community-2025.2.jar'
     api=ROOT/'.local-lab/montoya-api-2025.2.jar'
-    known=json.loads((ROOT/'docs/competence/burp.json').read_text())['compatibility']
+    known=json.loads((ROOT/'evaluation/fixtures/competence/burp.json').read_text())['compatibility']
     if digest(artifact)!=known['retained_jar_sha256'] or digest(api)!=known['compile_api_sha256']:
         raise RuntimeError('Refusing unknown native/API artifacts')
     java_home=Path(shutil.which('java')).resolve().parent.parent

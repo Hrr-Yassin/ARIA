@@ -13,6 +13,18 @@ import json
 from pathlib import Path
 
 STEM='aria-cybersecurity-competence'
+FIXTURES = Path('evaluation/fixtures/competence')
+RELOCATED_METADATA = {
+    'agents.json', 'benchmark-freeze.json', 'burp.json', 'causes.json',
+    'model-protocol.json', 'reviewer-packet.json',
+}
+
+
+def evidence_path(path: Path) -> Path:
+    # Older reports and the frozen manifest still identify the original paths.
+    if path.parent == Path('docs/competence') and path.name in RELOCATED_METADATA:
+        return FIXTURES / path.name
+    return path
 
 
 def strict_json(text: str):
@@ -92,13 +104,13 @@ def verify(output: Path) -> dict:
         if not data.get(field):raise ValueError('Missing source/evidence provenance')
         for name,value in data[field].items():
             path=Path(name)
-            if path.is_absolute() or '..' in path.parts or file_hash(path)!=value:
+            if path.is_absolute() or '..' in path.parts or file_hash(evidence_path(path))!=value:
                 raise ValueError('Source/evidence digest mismatch: '+name)
-    freeze=strict_json(Path('docs/competence/benchmark-freeze.json').read_text())
+    freeze=strict_json((FIXTURES / 'benchmark-freeze.json').read_text())
     if data['metadata']['benchmark-freeze']!=freeze:
         raise ValueError('Reported freeze manifest differs from the retained manifest')
     for name,value in freeze['files'].items():
-        if file_hash(Path(name))!=value:raise ValueError('Frozen expectations changed')
+        if file_hash(evidence_path(Path(name)))!=value:raise ValueError('Frozen expectations changed')
     reserved_root=Path(data.get('reserved_runtime_source_root','.'))
     if reserved_root.is_absolute() or '..' in reserved_root.parts:
         raise ValueError('Invalid reserved source snapshot location')

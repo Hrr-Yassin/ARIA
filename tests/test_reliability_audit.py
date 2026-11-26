@@ -10,8 +10,7 @@ from integration import reliability_audit as audit
 
 class ReliabilityAuditTests(unittest.TestCase):
     def owner_deferral(self):
-        return audit.read_json(Path(__file__).resolve().parents[1] /
-            'docs/operational-reliability-owner-decision.json')
+        return audit.read_json(audit.ROOT / audit.OWNER_DECISION)
 
     def test_owner_deferral_can_close_engineering_audit_but_never_full_mission(self):
         reqs=[{'requirement_id':rid,'status':status} for rid,status in (
@@ -49,14 +48,16 @@ class ReliabilityAuditTests(unittest.TestCase):
 
     def test_deferred_requirement_requires_exact_record_and_evidence(self):
         with TemporaryDirectory() as directory:
-            root=Path(directory);(root/'docs').mkdir()
+            root = Path(directory)
+            decision = self.owner_deferral()
+            decision_path = root / audit.OWNER_DECISION
+            decision_path.parent.mkdir(parents=True)
             (root/'PLANS.md').write_text('### P08-04: Endurance\n- Status: DEFERRED_BY_OWNER\n'
                 '- Acceptance criteria: Exact original criterion\n'
                 '- Evidence / limitations: Explicit owner decision;no8h verification\n')
             with patch.object(audit,'ROOT',root),patch.object(audit,'REFERENCES',{'P08-04':('','')}):
                 with self.assertRaises(ValueError):audit.requirements()
-                (root/'docs/operational-reliability-owner-decision.json').write_text(
-                    __import__('json').dumps(self.owner_deferral()))
+                decision_path.write_text(__import__('json').dumps(decision))
                 result=audit.requirements()[0]
                 self.assertEqual(result['status'],'DEFERRED_BY_OWNER')
                 self.assertIn('unverified',result['confidence'].lower())
