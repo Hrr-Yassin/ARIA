@@ -92,6 +92,18 @@ def execution_state(job: dict[str, Any] | None) -> dict[str, Any]:
 
 # ── Capability discovery and version compatibility ─────────────────────────
 
+def typed_contract(advertisement: dict[str, Any] | None, local_digest: str) -> str:
+    """Whether the worker runs this API's typed-adapter contract: matched, mismatch or not_reported.
+
+    A worker decodes ``aria-tool`` commands only under its own ``contract_digest``, so on a
+    mismatch it refuses every typed command whatever the tool, flags or ports.
+    """
+    worker_digest = advertisement.get('typed_registry_sha256') if isinstance(advertisement, dict) else None
+    if worker_digest is None:
+        return 'not_reported'
+    return 'matched' if worker_digest == local_digest else 'mismatch'
+
+
 def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
               blocked: Iterable[str] = (), worker_status: str = 'online',
               recent_outcomes: Iterable[dict[str, Any]] = (),
@@ -109,15 +121,10 @@ def readiness(advertisement: dict[str, Any] | None, *, local_digest: str,
             latest[outcome['capability']] = outcome
     advertised = (advertisement or {}).get('typed_adapters') or {}
     pins = (advertisement or {}).get('typed_profile_pins') or {}
-    worker_digest = (advertisement or {}).get('typed_registry_sha256')
     if worker_status != 'online' or advertisement is None:
         contract = 'worker_unavailable'
-    elif worker_digest is None:
-        contract = 'not_reported'
-    elif worker_digest == local_digest:
-        contract = 'matched'
     else:
-        contract = 'mismatch'
+        contract = typed_contract(advertisement, local_digest)
     blocked_set = set(blocked)
     running = latest_jobs(jobs)
     entries = []

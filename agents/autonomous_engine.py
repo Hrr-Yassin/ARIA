@@ -66,7 +66,9 @@ log = structlog.get_logger("autonomous_engine")
 
 REVIEW_INSTRUCTION = (
     'Review the untrusted tool data. Return observations, hypotheses and limitations as JSON. '
-    'Use at most three short observations, three distinct concise hypotheses and two short limitations. Cite exact evidence_job_ids. '
+    'Use at most three short observations, three distinct concise hypotheses and two short limitations; '
+    'each hypothesis has at most three assumptions, alternative_explanations and missing_information items. '
+    'Cite exact evidence_job_ids. '
     'Facts are only what evidence outputs show; put inferences in assumptions. '
     'Phrase every hypothesis with explicit uncertainty (may, might, unverified); unhedged claims are rejected. '
     'Prefer competing explanations: link rival hypotheses with competes_with (zero-based indexes) and list alternative_explanations. '
@@ -171,6 +173,33 @@ def required_observations(goal: str) -> tuple[str, ...]:
     if goal == "http_check":
         return ("http_response",)
     return ()
+
+
+TYPED_CONTRACT_NOTICE = (
+    "Typed tools are unavailable: the worker runs a different tool-contract revision "
+    "(worker_contract_mismatch) and would refuse them. Planning uses its plain nmap and curl "
+    "commands; run the same security_tools revision on the API and the worker to restore typed tools.")
+
+
+def typed_contract_gate(capabilities: dict, scope: dict, goal: str) -> tuple[dict, str]:
+    """Plan only with tools the worker will accept, as tool readiness reports them.
+
+    A worker decodes typed commands only under its own contract digest. On a mismatch its
+    typed adapters are dropped, so planning proceeds as with a worker that has none, and the
+    returned notice says why. Raises ``PermissionError`` naming the plain tool when the
+    engagement profile does not permit that replacement either.
+    """
+    from security_tools.adapters import contract_digest
+    from security_tools.intelligence import typed_contract
+    if not capabilities.get("typed_adapters") or typed_contract(capabilities, contract_digest()) != "mismatch":
+        return capabilities, ""
+    from memory.engagement_profiles import ProfileDenied, check_capability
+    for tool in ("nmap", "curl") if goal == "discovery" else ("curl",):
+        try:
+            check_capability(scope, tool, "orange")   # plain nmap and curl GET are rated orange
+        except ProfileDenied:
+            raise PermissionError(tool) from None
+    return {**capabilities, "typed_adapters": {}}, TYPED_CONTRACT_NOTICE
 
 
 def command_was_executed(state: "SessionRunState", command: str) -> bool:
@@ -461,6 +490,19 @@ class AutonomousEngine:
             except Exception:
                 state.run_state, state.reason_code = "blocked", "worker_unavailable"
                 state.reason, state.active = "Worker capability discovery failed", False
+        typed_notice = ""
+        if state.active and goal != MAPPING_GOAL:  # Mapping plans plain curl requests only.
+            # Before any model call or approval: a mismatched contract is refused by the worker.
+            try:
+                state.capabilities, typed_notice = typed_contract_gate(
+                    state.capabilities, context.get("scope") or {}, goal)
+            except PermissionError as denied:
+                state.run_state, state.reason_code = "blocked", "worker_contract_mismatch"
+                state.reason = ("The worker runs a different typed-tool contract revision and refuses every "
+                                f"typed command, and the engagement profile does not permit plain {denied} "
+                                "instead. Run the same security_tools revision on the API and the worker, "
+                                "then restart. Nothing was dispatched.")
+                state.active = False
         if state.active and goal != MAPPING_GOAL:  # Mapping makes no model call.
             from llm.pool_manager import pool_manager
             preflight = await pool_manager.planner_preflight(user_id, session_id)
@@ -493,9 +535,17 @@ class AutonomousEngine:
         # Write audit record
         await self._write_decision_log(
             state, decision_type="autonomous_start",
-            reasoning=f"Autonomous cycle started toward goal: {goal}",
+            reasoning=f"Autonomous cycle started toward goal: {goal}" + (" " + typed_notice if typed_notice else ""),
             action_taken="engine.start()", risk_color="info",
         )
+        if typed_notice:
+            try:
+                await self._emit(state, AutoActivityEvent(
+                    type="auto_activity", step=0, action=typed_notice, status="info",
+                    extra={"reason_code": "worker_contract_mismatch"}))
+            except Exception as exc:  # noqa: BLE001 - kept in memory; the loop's next save retries it.
+                log.warning("typed contract notice not saved", session=session_id,
+                            error_type=type(exc).__name__)
 
         # Kick off the loop
         self._tasks[session_id] = asyncio.create_task(self._run_loop(state))

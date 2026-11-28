@@ -171,11 +171,13 @@
             <option value="http_check">HTTP availability check</option>
             <option value="discovery">Discovery assessment</option>
             <option value="web_mapping">Web surface mapping</option>
-            <option value="initial_access">Initial access</option>
-            <option value="dump_creds">Dump credentials</option>
-            <option value="pivot">Pivot</option>
-            <option value="privilege_escalation">Privilege escalation</option>
-            <option value="full_compromise">Full compromise</option>
+            <optgroup label="Not available: AUTO refuses these goals">
+              <option value="initial_access">Initial access</option>
+              <option value="dump_creds">Dump credentials</option>
+              <option value="pivot">Pivot</option>
+              <option value="privilege_escalation">Privilege escalation</option>
+              <option value="full_compromise">Full compromise</option>
+            </optgroup>
           </select>
           <select id="mode-select" class="input-select" aria-label="Attack mode">
             <option value="lab">Lab</option>

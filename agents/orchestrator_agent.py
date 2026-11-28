@@ -110,7 +110,8 @@ class EvidenceHypothesis(BaseModel):
     # Reasoning-state fields. All optional so earlier retained responses remain valid.
     contradicting_evidence_job_ids: list[str] = Field(default_factory=list, max_length=2)
     assumptions: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=3)
-    missing_information: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=2)
+    # Same bound as the review-level list and the sibling lists; the provider does not enforce list lengths.
+    missing_information: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list, max_length=3)
     competes_with: list[Annotated[int, Field(ge=0, le=2)]] = Field(default_factory=list, max_length=2)
     prior_hypothesis_id: str = Field(default='none', max_length=40)
 

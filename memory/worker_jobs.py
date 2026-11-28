@@ -566,6 +566,13 @@ class WorkerJobs:
                         or type(advertised.get(adapter.capability)) is not int
                         or advertised.get(adapter.capability) != 1):
                     raise HTTPException(409, 'Worker typed adapter capability is unavailable')
+                from security_tools.adapters import contract_digest
+                from security_tools.intelligence import typed_contract
+                if typed_contract(caps, contract_digest()) == 'mismatch':
+                    # The worker decodes typed commands only under its own contract digest and
+                    # would refuse this one as an invalid adapter; say so before dispatching.
+                    raise HTTPException(409, {'code': 'worker_contract_mismatch',
+                                              'message': 'API and worker typed-tool contracts differ'})
             if job.get('protected_http'):
                 version = caps.get(job.get('http_capability', 'authenticated_http_version'))
                 if type(version) is not int or version != 1:

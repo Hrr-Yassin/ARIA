@@ -28,6 +28,7 @@ BLOCKERS = {
     'authorization_consumed': ('authorization', 'This command authorization was already consumed.', 'Inspect its durable worker receipt; do not repeat an uncertain operation.'),
     'worker_unavailable': ('worker', 'The isolated worker is not configured or available.', 'Restore the existing authorized worker connection.'),
     'worker_capability_unavailable': ('worker', 'The worker does not advertise the required capability.', 'Review the proposal against advertised capabilities; no worker privilege change is implied.'),
+    'worker_contract_mismatch': ('worker', 'The API and the worker run different typed-tool contract revisions, so the worker refuses every typed command.', 'Run the same security_tools revision on the API and the worker, then restart. Nothing was dispatched.'),
     'worker_command_rejected': ('worker', 'The worker rejected the command under its independent policy.', 'Check supported flags and engagement IP/port constraints, then inspect the durable receipt before replanning.'),
     'worker_outcome_unreconciled': ('worker', 'Worker execution or cancellation has an unresolved outcome.', 'Reconcile durable job and cancellation status; do not automatically repeat it.'),
     'worker_request_budget_exhausted': ('worker', 'The engagement request budget is exhausted.', 'Review the existing request budget and recorded operations.'),

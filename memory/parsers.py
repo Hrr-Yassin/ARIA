@@ -249,9 +249,11 @@ def parse_nmap_stdout(session_id: str, stdout: str, target: str = "") -> ParseRe
 
     host = attack_kb.get_or_create_host(session_id, current_ip)
 
-    # Port table rows
+    # Port table rows. Columns are separated by spaces or tabs only: "\s" also matches the line
+    # break, so a table without a VERSION column (no -sV) read the next row as this row's version
+    # and lost every second open port.
     port_re = re.compile(
-        r"^(\d{1,5})/(tcp|udp)\s+(open|open\|filtered)\s+(\S+)(?:\s+(.+?))?$",
+        r"^(\d{1,5})/(tcp|udp)[ \t]+(open|open\|filtered)[ \t]+(\S+)(?:[ \t]+(.+?))?[ \t\r]*$",
         re.MULTILINE,
     )
     for m in port_re.finditer(stdout):
