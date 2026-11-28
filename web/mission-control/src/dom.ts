@@ -39,7 +39,15 @@ const paths: Record<string, string> = {
   clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   shield: 'M12 2 4 5v6c0 5 3.5 8.5 8 11 4.5-2.5 8-6 8-11V5zM8 12l3 3 5-6',
   warning: 'M12 3 2 20h20zM12 9v4m0 3h.01',
-  signout: 'M13 4H4v16h9m-3-8h11m-4-4 4 4-4 4', menu: 'M4 6h16M4 12h16M4 18h16'
+  signout: 'M13 4H4v16h9m-3-8h11m-4-4 4 4-4 4', menu: 'M4 6h16M4 12h16M4 18h16',
+  workspace: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z',
+  traffic: 'M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3',
+  'asset-graph': 'M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+  tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
+  communication: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12ZM8 12h.01M12 12h.01M16 12h.01',
+  'exploration-graph': 'M6 6m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 6m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 18m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 6h8M7 8l4 8m6-8-4 8'
 }
 export function icon(key: string): SVGSVGElement {
   const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg')

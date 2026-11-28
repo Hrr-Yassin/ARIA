@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════
- * PentestAI v10 — Tactical Terminal Frontend
+ * ARIA research workspace frontend
  *
  * Wires up:
  *   • Chat flow with ARIA (send/receive messages, render commands/findings)
@@ -1743,7 +1743,7 @@ async function boot() {
     await restoreRunStatus();
   } else {
     addAriaMessage({
-      text: 'Welcome to PentestAI v10. Create a session to begin, then set a '
+      text: 'Welcome to ARIA. Create a session to begin, then set a '
           + 'target and either chat your goal or click AUTO to run the '
           + 'collaborative loop.\n\nRemember: any red-risk step (exploit, '
           + 'brute-force) will pause the autonomous cycle and ask for your '

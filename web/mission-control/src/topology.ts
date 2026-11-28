@@ -72,6 +72,17 @@ export function mountTopology(root: HTMLElement, topology: Topology, options: { 
     const angle = -Math.PI / 2 + (2 * Math.PI * index) / Math.max(1, visible.length)
     position.set(role.role, { x: cx + radius * Math.cos(angle), y: cy + radius * 0.82 * Math.sin(angle) })
   })
+  if (!visible.length) {
+    // An empty canvas with a lone hub reads as broken; say what the ledger actually holds.
+    const note = document.createElement('p')
+    note.className = 'empty topology-empty'
+    note.textContent = 'No specialist role is registered and no task is recorded for this session yet. ' +
+      'The graph appears when the coordinator assigns work.'
+    root.classList.add('is-empty')
+    root.replaceChildren(note)
+    return () => root.replaceChildren()
+  }
+  root.classList.remove('is-empty')
   root.replaceChildren()
   root.classList.toggle('topology-motion', options.motion)
   const svg = select(root).append('svg').attr('viewBox', `0 0 ${width} ${height}`).attr('role', 'group')

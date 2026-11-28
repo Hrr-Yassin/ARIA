@@ -64,6 +64,11 @@ const mode = button('Simple mode', () => store.updatePreferences({
   mode: store.preferences.mode === 'simple' ? 'advanced' : 'simple'
 }), 'button mode-button')
 mode.id = 'display-mode'
+const themeToggle = button('', () => {
+  const dark = document.documentElement.dataset.theme !== 'light'
+  store.updatePreferences({ theme: dark ? 'light' : 'dark' })
+}, 'button icon-button theme-toggle')
+themeToggle.id = 'theme-toggle'
 const logout = button('Sign out', async () => {
   logout.disabled = true
   try { await request('/api/logout', { method: 'POST' }); signIn() }
@@ -123,7 +128,7 @@ workLink.addEventListener('click', event => {
 const sidebar = el('aside', 'sidebar', brand, nav, el('div', 'sidebar-bottom', workLink,
   el('div', 'operator', avatar, el('div', '', operatorName, el('small', '', 'Signed-in operator'))), logout))
 const topbar = el('header', 'topbar', el('div', 'topbar-context', el('label', 'session-control',
-  el('span', '', 'Session'), sessionPicker)), el('div', 'topbar-actions', connection, mode))
+  el('span', '', 'Session'), sessionPicker)), el('div', 'topbar-actions', connection, themeToggle, mode))
 content.append(strip, el('div', 'page-head', el('div', '', title, subtitle), refresh), appNotice, contents)
 root.append(el('div', 'shell', sidebar, el('div', 'main-shell', topbar, content)), inspector)
 sessionPicker.addEventListener('change', () => { if (sessionPicker.value) store.navigate(store.view, sessionPicker.value) })
@@ -148,6 +153,8 @@ const subtitles: Record<View, string> = {
 }
 const media = matchMedia('(prefers-color-scheme: dark)')
 media.addEventListener('change', queueRender)
+const narrow = matchMedia('(max-width: 700px)')
+narrow.addEventListener('change', queueRender)
 const contentObserver = new IntersectionObserver(entries => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue
@@ -211,6 +218,12 @@ function render() {
   appNotice.hidden = !appNotice.textContent
   mode.textContent = p.mode === 'simple' ? 'Simple mode' : 'Advanced mode'
   mode.setAttribute('aria-pressed', String(p.mode === 'advanced'))
+  const themeLabel = theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'
+  if (themeToggle.getAttribute('aria-label') !== themeLabel) {
+    themeToggle.replaceChildren(icon(theme === 'light' ? 'moon' : 'sun'))
+    themeToggle.setAttribute('aria-label', themeLabel)
+    themeToggle.title = themeLabel
+  }
   refresh.disabled = store.syncing
   refresh.classList.toggle('is-refreshing', store.syncing)
   const readiness = store.slot('sessions').state
@@ -242,10 +255,11 @@ function render() {
     else anchor.removeAttribute('aria-current')
   }
   workLink.href = store.href('workspace')
-  const navMode = p.mode + ':' + current
+  const navMode = p.mode + ':' + current + ':' + narrow.matches
   if (navMode !== previousNavMode) {
     for (const { group, node } of groupNodes) {
-      if (group.views.includes(current) || p.mode === 'advanced' || group.simple) node.open = true
+      // On narrow screens the groups flatten into one scrolling row, so every link must be reachable.
+      if (narrow.matches || group.views.includes(current) || p.mode === 'advanced' || group.simple) node.open = true
       else if (!previousNavMode.startsWith('simple')) node.open = false
     }
     previousNavMode = navMode
@@ -319,9 +333,12 @@ function render() {
     const key = current + ':' + label
     const collapsed = p.collapsedPanels.includes(key)
     panel.classList.toggle('is-collapsed', collapsed)
-    const toggle = button((collapsed ? 'Expand ' : 'Collapse ') + label, () => {
+    const name = (collapsed ? 'Expand ' : 'Collapse ') + label
+    const toggle = button('', () => {
       store.updatePreferences({ collapsedPanels: collapsed ? p.collapsedPanels.filter(item => item !== key) : [...p.collapsedPanels, key] })
-    }, 'button small panel-toggle')
+    }, 'button small panel-toggle', 'chevron')
+    toggle.setAttribute('aria-label', name)
+    toggle.title = name
     toggle.setAttribute('aria-expanded', String(!collapsed))
     toggle.dataset.focus = 'panel-' + key
     heading.append(toggle)
