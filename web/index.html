@@ -49,7 +49,7 @@
 
   <div class="header-actions">
     <button id="auto-button" class="auto-btn" data-state="off"
-            aria-label="Toggle autonomous mode">
+            aria-label="Toggle autonomous mode" aria-describedby="auto-run-state">
       <span class="auto-glow"></span>
       <span class="auto-dot"></span>
       <svg class="auto-bolt" viewBox="0 0 24 24" width="18" height="18"
@@ -93,6 +93,7 @@
     <div class="approval-body">
       <div id="approval-title" class="approval-title">Approval needed</div>
       <div class="approval-detail" id="approval-detail"></div>
+      <div class="approval-expiry" id="approval-expiry"></div>
       <code class="approval-command" id="approval-command"></code>
     </div>
     <div class="approval-actions">
@@ -129,16 +130,24 @@
   <section class="chat-panel" id="chat-panel">
     <div id="messages" class="messages" role="log" aria-live="polite"></div>
 
-    <!-- Auto-activity stream — shown only when auto mode is on -->
-    <div id="auto-log" class="auto-log hidden" aria-label="Autonomous activity log">
+    <section id="auto-log" class="auto-log hidden" aria-labelledby="auto-log-title">
       <div class="auto-log-header">
-        <span class="auto-log-title">
-          <span class="auto-log-pulse"></span> Autonomous activity
-        </span>
-        <span class="auto-log-counter" id="auto-log-counter">step 0 / 12</span>
+        <h2 class="auto-log-title" id="auto-log-title">AUTO run</h2>
+        <a class="auto-history-link" id="auto-history-link" href="/dashboard?view=operations" target="_top">Run history</a>
       </div>
-      <div class="auto-log-lines" id="auto-log-lines"></div>
-    </div>
+      <div class="auto-run-summary" role="status">
+        <div class="auto-run-heading">
+          <strong id="auto-run-state"></strong>
+          <span class="auto-log-counter" id="auto-log-counter"></span>
+        </div>
+        <p id="auto-run-reason" hidden></p>
+        <p id="auto-start-notice" hidden></p>
+      </div>
+      <details class="auto-run-activity" id="auto-run-activity" hidden>
+        <summary>Activity log</summary>
+        <div class="auto-log-lines" id="auto-log-lines"></div>
+      </details>
+    </section>
 
     <!-- Thinking indicator -->
     <div id="thinking-indicator" class="thinking-indicator hidden">
@@ -182,9 +191,6 @@
             </svg>
           </button>
         </div>
-      </div>
-      <div id="auto-running-indicator" class="auto-running-indicator hidden">
-        <span class="pulse-dot"></span> Autonomous cycle running…
       </div>
     </div>
   </section>

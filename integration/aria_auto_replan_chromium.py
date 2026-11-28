@@ -29,7 +29,7 @@ async def main():
     out.mkdir(parents=True, mode=0o700)
     credentials = dict(
         line.split(": ", 1)
-        for line in (ROOT / ".local-lab/login.txt").read_text().splitlines()
+        for line in (Path.home() / "aria-secrets" / "login.txt").read_text().splitlines()
     )
     report = {
         "started_utc": stamp,

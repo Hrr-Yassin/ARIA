@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from deploy.lab import worker_telemetry as telemetry
+from api.admin import worker_telemetry as telemetry
 
 
 class WorkerTelemetryDeploymentTests(unittest.TestCase):
@@ -102,7 +102,7 @@ class WorkerTelemetryDeploymentTests(unittest.TestCase):
             if Path(destination).name == 'service.py':
                 raise OSError('injected stage failure')
             return replace(source, destination)
-        with patch('deploy.lab.worker_telemetry.os.replace', side_effect=fail_service):
+        with patch('api.admin.worker_telemetry.os.replace', side_effect=fail_service):
             result = self.install()
         self.assertEqual(result.status, 'FAILED')
         self.assertTrue(result.files_restored)

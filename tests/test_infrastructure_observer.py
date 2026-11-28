@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from deploy.lab.observe_infrastructure import assess
+from api.admin.observe_infrastructure import assess
 
 
 class InfrastructureObserverTests(unittest.TestCase):

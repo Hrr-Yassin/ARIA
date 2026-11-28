@@ -122,7 +122,7 @@ def receipt_accounting(attempt: dict, output_limit: int) -> dict:
 async def authenticate(sid: str):
     from api.auth import authenticate_socket_token
 
-    fields = dict(line.split(': ', 1) for line in Path('.local-lab/login.txt').read_text().splitlines() if ': ' in line)
+    fields = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines() if ': ' in line)
     require(fields.get('Username') == 'labadmin' and bool(fields.get('Password')), 'labadmin_credentials_unavailable')
     async with httpx.AsyncClient(base_url='http://127.0.0.1:7000', timeout=10, trust_env=False,
                                  follow_redirects=False) as client:

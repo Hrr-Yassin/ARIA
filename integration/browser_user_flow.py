@@ -18,7 +18,7 @@ async def main():
         raise SystemExit('Set ARIA_BROWSER_LAB=1 to run against the isolated lab')
     output = ROOT / '.local-lab/browser-results'
     output.mkdir(mode=0o700, exist_ok=True)
-    login = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    login = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     report, errors = {}, []
     async with async_playwright() as pw:
         browser = await pw.firefox.launch(headless=os.environ.get('ARIA_BROWSER_HEADED') != '1')

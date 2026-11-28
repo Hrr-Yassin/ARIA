@@ -57,10 +57,13 @@ export const sources: Record<SourceKey, Definition> = {
   operations: { url: id => '/api/mission/' + id + '/operations', valid: value => {
     const authorization = object(value.authorizations)
     const replays = object(value.web_replays)
+    const history = object(value.run_history)
     return list('commands')(value) && list('pending')(value) && (value.receipts === null || list('receipts')(value)) &&
       (value.web_replays === null || !!replays && ['records', 'pending_cancellations', 'unknown_outcomes'].every(key =>
         Number.isSafeInteger(replays[key]) && Number(replays[key]) >= 0)) &&
-      (value.authorizations == null || !!authorization && list('records')(authorization) && typeof authorization.truncated === 'boolean')
+      (value.authorizations == null || !!authorization && list('records')(authorization) && typeof authorization.truncated === 'boolean') &&
+      (value.run_history == null || !!history && list('records')(history) && typeof history.truncated === 'boolean' &&
+        rows(history.records).every(row => field('id')(row) && field('state')(row) && Number.isFinite(Date.parse(text(row.updated_at)))))
   } },
   research: { url: id => '/api/team/' + id + '/research', valid: list('hypotheses') },
   verification: { url: id => '/api/team/' + id + '/findings', valid: list('findings') },

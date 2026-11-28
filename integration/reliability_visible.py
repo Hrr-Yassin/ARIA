@@ -191,7 +191,7 @@ async def inspect_owner(session_id):
         'mutations': ['normal owner login only'], 'model_requests_started': 0,
         'worker_operations_started': 0, 'owner_deployment_modified': False,
         'session_id': session_id, 'directory': str(directory.relative_to(ROOT))}
-    credentials = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    credentials = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=False, chromium_sandbox=True)
         context = await browser.new_context(viewport={'width': 1600, 'height': 1100})

@@ -28,9 +28,9 @@ EXPECTED_404_FRAGMENTS = ('/campaign',)
 
 
 def login_values() -> dict[str, str]:
-    source = ROOT / '.local-lab' / 'login.txt'
+    source = Path.home() / 'aria-secrets' / 'login.txt'
     if not source.exists():
-        raise SystemExit('Missing private local login file: .local-lab/login.txt')
+        raise SystemExit('Missing private local login file: ~/aria-secrets/login.txt')
     return dict(line.split(': ', 1) for line in source.read_text().splitlines())
 
 

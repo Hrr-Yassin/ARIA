@@ -14,7 +14,7 @@ BASE = 'http://127.0.0.1:7000'
 
 async def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    login = dict(line.split(': ', 1) for line in (ROOT/'.local-lab/login.txt').read_text().splitlines())
+    login = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     results, requests, errors = [], [], []
     async with async_playwright() as pw:
         with tempfile.TemporaryDirectory(prefix='aria-owner-history-') as profile:

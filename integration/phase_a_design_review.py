@@ -113,7 +113,7 @@ async def main():
             await capture(page, 'login-mobile-390')
             denied = await context.request.get(BASE + '/api/session/list')
             check('session-api-requires-auth', denied.status == 401, {'status': denied.status})
-            source = ROOT / '.local-lab' / 'login.txt'
+            source = Path.home() / 'aria-secrets' / 'login.txt'
             credentials = dict(line.split(': ', 1) for line in source.read_text().splitlines())
             await page.locator('#username').fill(credentials['Username'])
             await page.locator('#password').fill(credentials['Password'])

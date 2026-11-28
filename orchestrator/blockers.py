@@ -34,6 +34,11 @@ BLOCKERS = {
     'worker_concurrency_limit': ('worker', 'The engagement concurrency budget is exhausted.', 'Wait for existing jobs to finish and reconcile their outcomes.'),
     'worker_rate_limit': ('worker', 'An engagement rate limit or overload backoff is active.', 'Wait for the recorded backoff and inspect overload status.'),
     'operation_denied': ('authorization', 'The operation was denied by an authorization gate.', 'Review protected policy diagnostics; no automatic retry was requested.'),
+    'program_policy_denied': ('policy', 'The reviewed program policy denied the command.', 'Replan inside the active program snapshot: bounded curl GET/HEAD against an in-scope asset, scheme, port and path. No policy widening is implied.'),
+    'program_policy_inactive': ('policy', 'The bug bounty program policy is absent, inactive or not yet reviewed.', 'Import and review the program rules, activate the snapshot, then resubmit the bounded observation.'),
+    'program_policy_permission_unconfirmed': ('policy', 'The program rules do not confirm automation, accounts, prerequisites and permission.', 'Review the program source and confirm every required attestation before replanning.'),
+    'program_policy_scope_miss': ('policy', 'The requested URL is outside the reviewed program assets or matches an exclusion.', 'Choose an in-scope asset/scheme/port/path from the active program snapshot; exclusions are final.'),
+    'program_policy_syntax': ('policy', 'The command does not match the single bounded curl GET/HEAD form the program policy enables.', 'Emit exactly one curl GET or HEAD with one in-scope URL and a bounded timeout.'),
     'operation_blocked': ('mission', 'A required operation could not be admitted or completed.', 'Review recorded prerequisites and protected diagnostics before explicitly resuming.'),
 }
 for _code, _message in MESSAGES.items():
@@ -58,6 +63,9 @@ HTTP_MESSAGES = {
     'Worker authenticated HTTP capability is unavailable': 'worker_capability_unavailable',
     'Worker command capability cannot be determined': 'worker_capability_unavailable',
     'Worker does not advertise the requested tool': 'worker_capability_unavailable',
+    'Command is not permitted by the reviewed program policy': 'program_policy_denied',
+    'Bug bounty scope requires a reviewed program policy': 'program_policy_inactive',
+    'Worker does not support this tool for the engagement mode': 'worker_capability_unavailable',
     'Worker must be upgraded for reviewed program policies': 'worker_capability_unavailable',
     'Worker rejected this command: check supported flags and engagement IP/port scope': 'worker_command_rejected',
     'Worker job failed; inspect durable job status': 'worker_outcome_unreconciled',

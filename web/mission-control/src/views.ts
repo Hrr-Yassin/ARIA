@@ -625,6 +625,32 @@ function authorizationCoverage(operations: Json) {
   return truncated || invalid ? el('p', 'subtle', [truncated, invalid].filter(Boolean).join(' ')) : null
 }
 
+function retainedRunHistory(value: Json, detail: Detail) {
+  const history = object(value.run_history)
+  if (!history) return [empty('Saved AUTO run history is unavailable.')]
+  const runs = rows(history.records)
+  const omitted = number(history.omitted)
+  return [
+    el('p', 'subtle', 'Each row shows the latest checkpoint saved for that run. New refusals before a checkpoint appear in the server journal.'),
+    ...(history.truncated === true ? [el('p', 'subtle', 'Showing the latest ' + count(history.limit) + ' checkpoints.')] : []),
+    ...(omitted ? [el('p', 'subtle', count(omitted) + ' records had incomplete metadata and were omitted.')] : []),
+    ...(runs.length ? [windowed(runs, row => {
+      const title = row.goal === 'http_check' ? 'HTTP availability check' : human(row.goal, 'AUTO run')
+      const state = row.reason_code === 'cancelled'
+        ? row.cancellation_confirmed === true ? 'cancelled' : 'cancellation_unconfirmed'
+        : text(row.state, 'unknown')
+      const reason = row.reason_code === 'model_tariff_invalid' ? 'Tariff expired or invalid'
+        : row.reason_code === 'cancelled' ? '' : human(row.reason_code, '')
+      const progress = number(row.steps_taken) === null ? 'Steps unknown'
+        : count(row.steps_taken) + (row.steps_taken === 1 ? ' step recorded' : ' steps recorded')
+      const subtitle = [reason, progress, date(row.updated_at)].filter(Boolean).join(' · ')
+      return recordButton(title, subtitle, state, () => detail('Saved AUTO run', [badge(state),
+        fields([['Goal', title], ['Checkpoint updated', date(row.updated_at)], ['Run ID', text(row.id)]]),
+        recordFields(row, ['reason_code', 'steps_taken', 'successful_steps', 'max_steps', 'campaign_id'])]))
+    }, 'Saved AUTO run history')] : [empty(omitted ? 'No readable checkpoints in this window.' : 'No saved AUTO runs for this session.')])
+  ]
+}
+
 export function operations(store: MissionStore, detail: Detail) {
   const campaign = store.value('campaign')
   const run = store.value('run')
@@ -687,6 +713,7 @@ export function operations(store: MissionStore, detail: Detail) {
           'Stop acknowledged by the server. Review the current run and retained receipts below.')] : []),
       ...(controls.children.length ? [controls] : [empty('No containment action is available for the current state.')])
     ]),
+    sourceCard(store, 'operations', 'AUTO run history', value => retainedRunHistory(value, detail)),
     sourceCard(store, 'operations', 'Stored web replay state', value => {
       const replay = object(value.web_replays)
       if (!replay) return [empty('Stored web replay state is unavailable. Termination cannot be confirmed from this source.')]

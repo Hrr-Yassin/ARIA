@@ -7,6 +7,27 @@ import os
 import stat
 from pathlib import Path
 
+# Measured container envelopes from the authorized Kali laboratory validation
+# (docs/ARIA-GUIDE.md). Keep in step with security_tools.intelligence;
+# tests/test_policy_service.py compares both tables programmatically.
+ENVELOPE_STANDARD = {'memory_mib': 256, 'pids': 64, 'shm_mib': 8, 'tmpfs_mib': 32, 'extra_caps': ()}
+ENVELOPE_LARGE = {'memory_mib': 1024, 'pids': 128, 'shm_mib': 128, 'tmpfs_mib': 128, 'extra_caps': ()}
+ADAPTER_ENVELOPES = {
+    # A one-host crawl exceeds the standard 256 MiB cgroup limit (exit 137).
+    'katana': dict(ENVELOPE_LARGE),
+    # Chromium's zygote chroots into an empty directory inside its own user
+    # namespace; podman's seccomp profile only allows chroot(2) when the
+    # container holds CAP_SYS_CHROOT. No sandbox flags are weakened.
+    'playwright': {**ENVELOPE_LARGE, 'extra_caps': ('SYS_CHROOT',)},
+    # The JVM keeps its profile state under /tmp; 128 MiB was exhausted.
+    'zap': {**ENVELOPE_LARGE, 'tmpfs_mib': 256},
+}
+
+
+def adapter_envelope(plan: dict) -> dict:
+    name = plan.get('adapter_name') if isinstance(plan, dict) else None
+    return ADAPTER_ENVELOPES.get(name, ENVELOPE_STANDARD)
+
 
 class DockerRuntime:
     def __init__(self, image: str, network: str = 'bridge', executable: str = 'docker') -> None:
@@ -79,19 +100,24 @@ class DockerRuntime:
         image = job['plan'].get('image_id', self.image)
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
             raise ValueError('Adapter image must be immutable')
-        large = job['plan'].get('adapter_name') in {'playwright', 'zap'}
+        envelope = adapter_envelope(job['plan'])
         payload = base64.b64encode(json.dumps({**job['plan'], 'deadline': job['deadline']}).encode()).decode()
         args = ['create', '--pull=never', '--name', self.name(job),
             '--label', 'aria.worker=jobs-v1', '--restart=no', '--network', self.network,
-            '--read-only', '--cpus=1', '--memory=1024m' if large else '--memory=256m',
-            '--memory-swap=1024m' if large else '--memory-swap=256m',
-            '--pids-limit=128' if large else '--pids-limit=64', '--ulimit', 'nofile=256:256',
-            '--shm-size=128m' if large else '--shm-size=8m',
-            '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777' if large else '/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777',
+            '--read-only', '--cpus=1', f"--memory={envelope['memory_mib']}m",
+            f"--memory-swap={envelope['memory_mib']}m",
+            f"--pids-limit={envelope['pids']}", '--ulimit', 'nofile=256:256',
+            f"--shm-size={envelope['shm_mib']}m",
+            '--tmpfs', f"/tmp:rw,noexec,nosuid,nodev,size={envelope['tmpfs_mib']}m,mode=1777",
             '--cap-drop=ALL', '--cap-add=NET_ADMIN', '--cap-add=SETPCAP',
-            '--cap-add=SETUID', '--cap-add=SETGID', '--security-opt=no-new-privileges=true',
+            '--cap-add=SETUID', '--cap-add=SETGID']
+        for cap in envelope['extra_caps']:
+            if not re.fullmatch(r'[A-Z0-9_]{1,32}', cap):
+                raise ValueError('Unreviewed container capability')
+            args.extend(['--cap-add', cap])
+        args.extend(['--security-opt=no-new-privileges=true',
             '--log-driver=json-file', '--log-opt=max-size=1m', '--log-opt=max-file=1',
-            '--dns=127.0.0.1', '--no-healthcheck']
+            '--dns=127.0.0.1', '--no-healthcheck'])
         if self.executable == 'podman':
             args.extend(['--cgroupns=private', '--cgroups=enabled'])
         if job['plan'].get('protected_http'):

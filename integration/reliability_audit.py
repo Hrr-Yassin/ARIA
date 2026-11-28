@@ -66,7 +66,7 @@ REFERENCES = {
  'P08-03': ('integration/reliability_lab_visible.py', 'integration/reliability_lab_visible.py'),
  'P08-04': ('integration/reliability_endurance.py integration/reliability_endurance_evidence.py', 'tests/test_endurance_evidence.py integration/reliability_endurance.py'),
  'P09-01': ('integration/reliability_audit.py', 'GOALS.md PLANS.md PROGRESS.md'),
- 'P10-01': ('memory/session_manager.py memory/database_models.py api/main.py deploy/lab/observe_infrastructure.py deploy/lab/aria-lab-dependencies.service.in deploy/lab/wait_dependencies.py docs/operational-infrastructure-reliability.md', 'tests/test_session_cache_recovery.py tests/test_infrastructure_observer.py tests/test_lab_startup.py tests/test_shutdown_cleanup.py integration/test_infrastructure_recovery.py'),
+ 'P10-01': ('memory/session_manager.py memory/database_models.py api/main.py api/admin/observe_infrastructure.py api/admin/aria-lab-dependencies.service.in api/admin/wait_dependencies.py docs/operational-infrastructure-reliability.md', 'tests/test_session_cache_recovery.py tests/test_infrastructure_observer.py tests/test_lab_startup.py tests/test_shutdown_cleanup.py integration/test_infrastructure_recovery.py'),
  'P11-01': ('evaluation/agent_intelligence.py integration/agent_intelligence.py docs/aria-agent-intelligence-evaluation.md', 'tests/test_agent_intelligence.py'),
  'P11-02': ('agents/base_agent.py agents/recon_agent.py agents/scan_agent.py llm/planner_errors.py docs/aria-agent-intelligence-evaluation.md', 'tests/test_agent_public_rejections.py tests/test_discovery_prompt_boundaries.py'),
  'P12-01': ('docs/operational-roadmap.md docs/aria-agent-intelligence-evaluation.md', ''),
@@ -649,7 +649,7 @@ def main():
         'deployment-mechanics.log', 'source-observation.json', 'real-worker-result.json',
         'real-worker-stages.jsonl', 'real-worker-test.log', 'tool-spans/result.json',
         'tool-spans/tests.log', 'tool-spans/runtime-stages.jsonl', 'worker-telemetry-bundle/manifest.json')]
-    provenance_paths += [ROOT / 'deploy/lab/worker_telemetry.py', ROOT / 'tests/test_worker_telemetry_deployment.py',
+    provenance_paths += [ROOT / 'api/admin/worker_telemetry.py', ROOT / 'tests/test_worker_telemetry_deployment.py',
         ROOT / 'integration/reliability_tool_timing.py', ROOT / 'integration/test_worker.py']
     provenance_paths += [EVIDENCE / CURRENT_VALIDATION / 'p06-requirement-audit.json',
         EVIDENCE / CURRENT_VALIDATION / 'final-audit-focused.log']
@@ -665,8 +665,8 @@ def main():
     provenance_paths += [EVIDENCE / INTERRUPTED_ENDURANCE / name for name in ('result.json','source-manifest.json')]
     provenance_paths += [EVIDENCE / LAB_RUN / name for name in lab['screenshots']]
     provenance_paths += [ROOT/name for name in ('api/main.py','tests/test_shutdown_cleanup.py',
-        'deploy/lab/wait_dependencies.py','deploy/lab/aria-lab-dependencies.service.in',
-        'deploy/lab/aria-fedora.service.in','deploy/aria.service','tests/test_lab_startup.py',
+        'api/admin/wait_dependencies.py','api/admin/aria-lab-dependencies.service.in',
+        'api/admin/aria-fedora.service.in','api/admin/aria.service','tests/test_lab_startup.py',
         'tests/test_simulation_clock.py','tests/endurance_harness.py','integration/test_endurance_postgres.py',
         'integration/reliability_endurance.py','integration/reliability_endurance_evidence.py',
         'tests/test_endurance_evidence.py')]
@@ -686,10 +686,10 @@ def main():
         'infrastructure-focused-fixed.log','observer-focused.log','observer-installation.json',
         'infrastructure-tested-source-manifest.json','owner-infrastructure-deployment.json')]
     provenance_paths += [ROOT / name for name in ('memory/session_manager.py','memory/database_models.py',
-        'deploy/lab/observe_infrastructure.py','tests/test_session_cache_recovery.py',
+        'api/admin/observe_infrastructure.py','tests/test_session_cache_recovery.py',
         'tests/test_infrastructure_observer.py','integration/infrastructure_recovery.py',
         'integration/test_infrastructure_recovery.py',
-        'deploy/lab/aria-infrastructure-observer.service.in','deploy/lab/aria-infrastructure-observer.timer.in')]
+        'api/admin/aria-infrastructure-observer.service.in','api/admin/aria-infrastructure-observer.timer.in')]
     provenance_paths += [EVIDENCE / run / name for run in ('infrastructure-0a1c5898bdde','infrastructure-ebd7dfca1e7b')
                         for name in ('summary.json','tests.log')]
     provenance_paths += [EVIDENCE / selected['8h'] / name for name in (
@@ -790,7 +790,7 @@ def main():
     section('Actual architecture', '<div class="flow"><b>Browser objective / controls</b> → <b>Owned FastAPI routes</b> → <b>AutonomousEngine / campaign supervisor</b><br>↘ strict planner / review ↔ model pool → conservative attempt ledger<br>↘ TeamCoordinator → existing six specialists → attributed AgentResult → owner review<br>↘ exact command authorization → durable WorkerJobs → independent isolated worker policy<br>↘ PostgreSQL checkpoints / task events / research / encrypted review journal → read-only mission projection → REST / sequenced WebSocket → browser</div><p>These are source call paths, with component evidence boundaries summarized in the <a href="../docs/ARIA-DEVELOPER.md#awareness">developer guide</a>. Historical reference labels identify documents at Git revision <code>'+HISTORICAL_DOCS_REVISION+'</code>. Specialist analysis proposes; it does not grant execution or verification.</p>')
     section('Workflow states', '<div class="flow">planning → waiting for exact approval → executing → durable observation → strict review → bounded completion<br>↘ blocked / budget exhausted / paused / cancellation pending / cancelled / failed (exact reasons)<br>bounded completion + unfinished durable tasks → work pending; missing completion evidence or ledger → blocked<br>unknown prior outcome → reconcile; no automatic sensitive replay</div><p>Phase position does not prove phase completion. Discovery can legitimately stop after the two required observations; optional follow-up hypotheses do not require more operations. Cancelled and failed work remain visible.</p>')
     defects = [
-      ('Clean host shutdown followed by repeated API startup with stopped PostgreSQL/Redis', 'Separate ordered dependency unit,read-only readiness and5attempts/300s; actual API restart preserves container helpers', 'deploy/lab templates; wait_dependencies.py; outage/recovery/restart evidence'),
+      ('Clean host shutdown followed by repeated API startup with stopped PostgreSQL/Redis', 'Separate ordered dependency unit,read-only readiness and5attempts/300s; actual API restart preserves container helpers', 'api/admin templates; wait_dependencies.py; outage/recovery/restart evidence'),
       ('Database reconciliation failure skipped pending worker cleanup and connection closure', 'Attempt every cleanup stage,preserve cancellation,and fail explicitly on required failures', 'api/main.py; test_shutdown_cleanup.py; retained failing lifespan reproduction'),
       ('Fixed synthetic Monday expired while SQL creation used wall clock', 'One scoped fixture clock for campaign creation/lease checks; production scheduling unchanged', 'tests/endurance_harness.py; test_simulation_clock.py; failed59 and passing59 SQL cohorts'),
       ('Optional Redis failure escaped after a successful SQL commit; stale SQL pool failed after PostgreSQL restart', 'Bounded optional cache operations with generation invalidation; database pre-ping without replaying uncertain statements', 'session_manager.py; database_models.py; isolated infrastructure failure/recovery2tests'),

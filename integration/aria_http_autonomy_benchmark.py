@@ -20,7 +20,7 @@ OUT = ROOT / '.local-lab/aria-http-autonomy-benchmark'
 
 async def main():
     OUT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    creds = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    creds = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     record = {
         'mode': 'visible Chromium; actual ARIA UI; no route mocks',
         'target': TARGET,

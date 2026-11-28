@@ -5,7 +5,7 @@ import time
 from unittest.mock import AsyncMock, patch
 
 from tests.support import OfflineCase
-from deploy.lab.wait_dependencies import wait_for_dependencies
+from api.admin.wait_dependencies import wait_for_dependencies
 
 
 class LabStartupTests(OfflineCase):
@@ -38,7 +38,7 @@ class LabStartupTests(OfflineCase):
 
     async def test_templates_bound_restart_storm_and_preserve_process_containment(self):
         root = Path(__file__).resolve().parents[1]
-        for name in ('deploy/aria.service', 'deploy/lab/aria-fedora.service.in'):
+        for name in ('api/admin/aria.service', 'api/admin/aria-fedora.service.in'):
             unit = (root/name).read_text()
             with self.subTest(unit=name):
                 self.assertIn('StartLimitIntervalSec=300', unit)
@@ -46,8 +46,8 @@ class LabStartupTests(OfflineCase):
                 self.assertIn('KillMode=control-group', unit)
                 self.assertIn('--workers 1', unit)
                 self.assertIn('--host 127.0.0.1', unit)
-        lab = (root/'deploy/lab/aria-fedora.service.in').read_text()
-        dependencies = (root/'deploy/lab/aria-lab-dependencies.service.in').read_text()
+        lab = (root/'api/admin/aria-fedora.service.in').read_text()
+        dependencies = (root/'api/admin/aria-lab-dependencies.service.in').read_text()
         self.assertIn('Requires=aria-lab-dependencies.service', lab)
         self.assertIn('After=network.target aria-lab-dependencies.service', lab)
         # Podman helper processes belong to a separate remaining-active unit;
@@ -55,4 +55,4 @@ class LabStartupTests(OfflineCase):
         self.assertNotIn('podman', lab)
         self.assertIn('RemainAfterExit=yes', dependencies)
         self.assertLess(dependencies.index('podman start aria-postgres aria-redis'),
-                        dependencies.index('-m deploy.lab.wait_dependencies'))
+                        dependencies.index('-m api.admin.wait_dependencies'))

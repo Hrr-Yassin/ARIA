@@ -1,6 +1,6 @@
 """P5 visible Chromium acceptance of the deployed Mission Control (lab Fedora API).
 
-Signs in as the lab owner (credentials read from .local-lab/login.txt, never
+Signs in as the lab owner (credentials read from ~/aria-secrets/login.txt, never
 printed), then checks the authorization profile panel against the backend API,
 creates one engagement through the UI and verifies the backend marks it
 profile-required, and captures the operational views. No tool is dispatched.
@@ -23,7 +23,7 @@ OUT = Path('.local-lab/p5/browser')
 
 def credentials() -> tuple[str, str]:
     fields = {}
-    for line in Path('.local-lab/login.txt').read_text().splitlines():
+    for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines():
         key, _, value = line.partition(':') if ':' in line.split('=')[0] else line.partition('=')
         fields[key.strip().lower()] = value.strip()
     return fields['username'], fields['password']

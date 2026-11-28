@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, Field, ValidationError
 from sqlalchemy import and_, func, or_, select
 
-from agents.autonomous_engine import autonomous_engine
+from agents.autonomous_engine import SUPPORTED_GOALS, autonomous_engine
 from api.auth import TokenData, get_current_user
 from api.session_access import get_accessible_session
 from llm.engagement_budget import (
@@ -25,9 +25,10 @@ from llm.request_metrics import safe_timings
 from memory.campaign_observability import MAX_EVENTS, operations_view
 from memory.campaign_store import LIVE_STATES, TERMINAL_STATES, campaign_store
 from memory.command_registry import command_registry
-from memory.database_models import AutonomousCampaign, DecisionLog, PentestSession, WebAction, async_session
+from memory.database_models import AutonomousCampaign, AutonomousRun, DecisionLog, PentestSession, WebAction, async_session
 from memory.team_tasks import Strict, team_store
 from memory.worker_jobs import STATES
+from orchestrator.intent_engine import GOAL_TYPE_MAP
 from orchestrator.team_coordinator import team_coordinator
 
 router = APIRouter()
@@ -560,10 +561,31 @@ class WebReplaySummary(Strict):
     unknown_outcomes: Count
 
 
+class RecordedRun(Strict):
+    id: RecordID
+    state: RecordID
+    updated_at: AwareDatetime
+    goal: RecordID | None = None
+    reason_code: RecordID | None = None
+    campaign_id: RecordID | None = None
+    steps_taken: Count | None = None
+    successful_steps: Count | None = None
+    max_steps: Count | None = None
+    cancellation_confirmed: bool | None = None
+
+
+class RunHistory(Strict):
+    records: list[RecordedRun]
+    limit: int
+    truncated: bool
+    omitted: int
+
+
 class OperationHistory(Strict):
     receipts: list[Receipt] | None
     authorizations: AuthorizationHistory | None
     web_replays: WebReplaySummary | None
+    run_history: RunHistory | None = None
     commands: list[RecordedCommand]
     pending: list[PendingReview]
     receipt_limit: int
@@ -649,15 +671,44 @@ async def recent_authorizations(sid: str, owner: str, limit: int) -> Authorizati
     return AuthorizationHistory(records=records, limit=limit, truncated=len(rows) > limit, omitted=omitted)
 
 
+async def recent_runs(sid: str, owner: str, limit: int) -> RunHistory:
+    """Select checkpoint metadata without loading commands, objectives or provider data."""
+    count_fields = ('steps_taken', 'successful_steps', 'max_steps')
+    snapshot_fields = ('goal', 'reason_code', 'campaign_id', 'cancellation_confirmed', *count_fields)
+    query = (select(AutonomousRun.id, AutonomousRun.state, AutonomousRun.updated_at,
+                    *(AutonomousRun.snapshot[key].as_json().label(key) for key in snapshot_fields))
+             .join(PentestSession, PentestSession.id == AutonomousRun.session_id)
+             .where(PentestSession.id == sid, PentestSession.user_id == owner)
+             .order_by(AutonomousRun.updated_at.desc(), AutonomousRun.id.desc()).limit(limit + 1))
+    async with async_session() as db:
+        rows = (await db.execute(query)).mappings().all()
+    records = []
+    omitted = 0
+    public_goals = SUPPORTED_GOALS.union(GOAL_TYPE_MAP.values())
+    for row in rows[:limit]:
+        if not identifier(row['id']) or not isinstance(row['updated_at'], datetime):
+            omitted += 1
+            continue
+        goal = identifier(row['goal'])
+        confirmed = row['cancellation_confirmed']
+        records.append(RecordedRun(id=row['id'], state=identifier(row['state']) or 'unknown',
+            updated_at=as_utc(row['updated_at']), goal=goal if goal in public_goals else None,
+            reason_code=identifier(row['reason_code']), campaign_id=identifier(row['campaign_id']),
+            cancellation_confirmed=confirmed if type(confirmed) is bool else None,
+            **public_counts(dict(row), count_fields)))
+    return RunHistory(records=records, limit=limit, truncated=len(rows) > limit, omitted=omitted)
+
+
 @router.get('/{sid}/operations', response_model=OperationHistory)
 async def operation_history(sid: RecordID, response: Response,
                             user: TokenData = Depends(get_current_user)) -> OperationHistory:
     await require_owner(sid, user)
     response.headers['Cache-Control'] = 'no-store'
-    receipts, authorizations, replays = await asyncio.gather(
+    receipts, authorizations, replays, run_history = await asyncio.gather(
         asyncio.wait_for(recent_worker_receipts(sid, user.user_id, 100), timeout=4),
         asyncio.wait_for(recent_authorizations(sid, user.user_id, 100), timeout=4),
         asyncio.wait_for(web_replay_summary(sid, user.user_id), timeout=4),
+        asyncio.wait_for(recent_runs(sid, user.user_id, 50), timeout=4),
         return_exceptions=True)
     commands = []
     for entry in reversed(command_registry.get_history(sid)[-100:]):
@@ -678,6 +729,7 @@ async def operation_history(sid: RecordID, response: Response,
             continue
     return OperationHistory(receipts=receipts if isinstance(receipts, list) else None,
         web_replays=replays if isinstance(replays, dict) else None,
+        run_history=run_history if isinstance(run_history, RunHistory) else None,
         authorizations=authorizations if isinstance(authorizations, AuthorizationHistory) else None,
         commands=commands, pending=pending, receipt_limit=100, command_limit=100)
 

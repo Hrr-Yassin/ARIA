@@ -15,7 +15,7 @@ from pathlib import Path
 import time
 import uuid
 
-from deploy.lab.kali_guest import KaliGuest, WORKER_ROOT
+from api.admin.kali_guest import KaliGuest, WORKER_ROOT
 
 BASE_SHA = '1590a9fc1fa6c32b359fc20b0a6987570bc2453ac70ec532a15e6ed69368007a'
 APPROVED_SHA = 'c82ab818403e400152dd7cd1d190c18425938d08d8a20b35742455969f99f11e'

@@ -3,7 +3,7 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
-login = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+login = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
 with httpx.Client(base_url='http://127.0.0.1:7000', timeout=15) as client:
     for path in ('/api/health', '/api/ready', '/login'):
         response = client.get(path)

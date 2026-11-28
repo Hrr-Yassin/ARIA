@@ -69,7 +69,7 @@ async def main():
     report={'started_utc':stamp,'base':BASE,'headless':False,'browser':'Chromium',
             'mocked_routes':False,'target':TARGET,'tests':[],'javascript_errors':[],
             'console_errors':[],'network':[],'autonomous_policy':'blocked flow only; no paid calls'}
-    login=dict(line.split(': ',1) for line in (ROOT/'.local-lab/login.txt').read_text().splitlines())
+    login=dict(line.split(': ',1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(headless=False,slow_mo=200)
         context=await browser.new_context(viewport={'width':1440,'height':1000})

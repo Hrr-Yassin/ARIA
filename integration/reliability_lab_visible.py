@@ -127,7 +127,7 @@ async def run(session_id: str) -> int:
     def checkpoint():
         result['observation_elapsed_ms'] = (time.monotonic_ns()-started)/1e6
         (directory/'result.json').write_text(json.dumps(result,indent=2)+'\n')
-    credentials = dict(line.split(': ',1) for line in (ROOT/'.local-lab/login.txt').read_text().splitlines())
+    credentials = dict(line.split(': ',1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=False,chromium_sandbox=True)
         context = await browser.new_context(viewport={'width':1600,'height':1100})

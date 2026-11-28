@@ -11,7 +11,7 @@ OUT = ROOT / '.local-lab/aria-http-autonomy-benchmark'
 
 
 async def main():
-    creds = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    creds = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     result = {'headless': False, 'session_name': SESSION_NAME, 'checks': []}
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=False, slow_mo=100)

@@ -6,6 +6,7 @@ MESSAGES = {
     'model_not_configured': 'Set LOCAL_LLM_MODEL to an installed local model.',
     'local_model_unavailable': 'Local model is unavailable or not installed. Check the local server and model name.',
     'model_tariff_missing': 'Configure an engagement tariff for the selected provider and model.',
+    'model_tariff_invalid': 'The approved tariff for the selected provider and model is expired or invalid.',
     'model_budget_approval_required': 'Approve a model budget for this engagement before running a saved review.',
     'model_budget_exhausted': 'Engagement model budget is exhausted. Review its call, token and cost limits.',
     'model_accounting_inconsistent': 'Model accounting is stopped or inconsistent. Reconcile recorded attempts and unknown usage before requesting more work.',

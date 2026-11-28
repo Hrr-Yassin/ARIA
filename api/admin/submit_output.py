@@ -19,7 +19,7 @@ def main():
     args = parser.parse_args()
     if args.file.stat().st_size > 1_000_000:
         parser.error('Keep the manual evidence file below 1 MB')
-    login = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    login = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     with httpx.Client(base_url='http://127.0.0.1:7000', timeout=180) as client:
         response = client.post('/api/login', json={'username': login['Username'], 'password': login['Password']})
         response.raise_for_status()

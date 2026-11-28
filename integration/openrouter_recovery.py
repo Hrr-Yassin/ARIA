@@ -27,7 +27,7 @@ import httpx
 
 # The rehearsal points these at a disposable loopback instance; both must stay on this host.
 BASE = os.environ.get('ARIA_RECOVERY_BASE', 'http://127.0.0.1:7000')
-LOGIN = Path(os.environ.get('ARIA_RECOVERY_LOGIN', '.local-lab/login.txt'))
+LOGIN = Path(os.environ.get('ARIA_RECOVERY_LOGIN', str(Path.home() / 'aria-secrets' / 'login.txt')))
 SID = 'c5486358-599b-4c07-89f3-f590096a3c80'
 MODEL, ROUTE = 'deepseek/deepseek-v4-flash', 'baidu/fp8'
 C08 = {'attempt_id': '77e963a4-2ce9-4818-bdcf-8102e3615016', 'reserved_tokens': 10_797, 'reserved_cost_microusd': 315}

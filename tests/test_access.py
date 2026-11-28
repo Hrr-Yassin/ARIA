@@ -50,6 +50,40 @@ class AccessTests(OfflineCase):
             result = await self.client.post('/api/pentest/engagement/autonomous/start', json={'max_steps': 0})
             self.assertEqual(result.status_code, 422)
 
+    async def test_start_diagnostics_preserve_transport_and_omit_raw_details(self):
+        app.dependency_overrides[get_current_user] = lambda: OWNER
+        path = '/api/pentest/engagement/autonomous/start'
+        blocked = {'active': False, 'run_state': 'blocked', 'run_id': 'fixture-run',
+                   'reason_code': 'model_tariff_invalid', 'reason': 'private provider detail'}
+        forbidden = {'code': 'profile_denied', 'message': 'private scope details'}
+        with patch('api.session_access.session_manager.get_session', AsyncMock(return_value=SESSION)), \
+             patch('api.routers.pentest.get_skill_level_from_db', AsyncMock(return_value='expert')), \
+             patch('api.routers.pentest.autonomous_engine.start', AsyncMock(return_value=blocked)) as start, \
+             patch('api.routers.pentest.log') as journal:
+            response = await self.client.post(path, json={'objective': 'private objective'})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), blocked)
+            journal.info.assert_called_once_with('autonomous_start_blocked', session_id='engagement',
+                run_id='fixture-run', outcome='blocked', http_status=200, reason_code='model_tariff_invalid')
+
+            journal.reset_mock()
+            start.side_effect = HTTPException(403, forbidden)
+            response = await self.client.post(path, json={})
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.json()['detail'], forbidden)
+            journal.info.assert_called_once_with('autonomous_start_blocked', session_id='engagement',
+                outcome='refused', http_status=403, reason_code='profile_denied')
+
+            journal.reset_mock()
+            start.reset_mock()
+            with patch('api.routers.pentest.campaign_store.latest_active_for_session',
+                       AsyncMock(return_value={'id': 'paused-campaign'})):
+                response = await self.client.post(path, json={})
+            self.assertEqual(response.status_code, 409)
+            start.assert_not_awaited()
+            journal.info.assert_called_once_with('autonomous_start_blocked', session_id='engagement',
+                outcome='refused', http_status=409, reason_code='campaign_active')
+
     async def test_objectives_reach_distinct_owned_runs_and_oversize_is_rejected(self):
         from agents.autonomous_engine import AutonomousEngine
         engine = AutonomousEngine()

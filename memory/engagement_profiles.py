@@ -21,9 +21,9 @@ from typing import Annotated, Any, ClassVar, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProfileKind = Literal['private_lab', 'ctf', 'authorized_pentest', 'bug_bounty']
-ApprovalLevel = Literal['red_only', 'sensitive', 'all']
+ApprovalLevel = Literal['none', 'red_only', 'sensitive', 'all']
 Intensity = Literal['passive', 'standard', 'aggressive']
-_RANK = {'red_only': 0, 'sensitive': 1, 'all': 2}
+_RANK = {'none': -1, 'red_only': 0, 'sensitive': 1, 'all': 2}
 _LEGACY_TOOLS = {'curl', 'nmap', 'aria-http', 'searchsploit'}
 _HOST = re.compile(r'^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
 _LAB_SUFFIXES = ('.test', '.lab', '.internal', '.invalid', '.localhost', '.example', '.local')
@@ -181,6 +181,7 @@ class Isolation(Strict):
 
 class PrivateLabProfile(ProfileBase):
     kind: Literal['private_lab'] = 'private_lab'
+    MINIMUM_APPROVAL: ClassVar[str] = 'none'
     ownership_statement: Statement
     inventory: list[str] = Field(min_length=1, max_length=128)
     isolation: Isolation
@@ -202,6 +203,7 @@ class PrivateLabProfile(ProfileBase):
 
 class CTFProfile(ProfileBase):
     kind: Literal['ctf'] = 'ctf'
+    MINIMUM_APPROVAL: ClassVar[str] = 'none'
     challenge_name: Text
     challenge_scope: Statement
     rules_text: Statement
@@ -245,11 +247,12 @@ class ProfileUpdate(Strict):
 DEFAULT_MODEL_BUDGET = {'max_calls': 250, 'max_tokens': 5_000_000, 'max_cost_microusd': 1_000_000}
 DEFAULT_BUDGET_KINDS = frozenset({'private_lab', 'ctf'})
 _PRESET = {
-    'private_lab': {'label': 'Lab', 'intensity': 'standard', 'approval': 'red_only', 'model_sharing': 'redacted_metadata',
+    'private_lab': {'label': 'Lab', 'intensity': 'standard', 'approval': 'none', 'model_sharing': 'redacted_metadata',
                     'retention_days': 30, 'validity_days': None,
-                    'why': 'Isolated environment you own: discovery runs without per-operation approval; red-risk '
-                           'operations still wait for you. Model analysis sees redacted metadata only.'},
-    'ctf': {'label': 'CTF', 'intensity': 'standard', 'approval': 'red_only', 'model_sharing': 'redacted_metadata',
+                    'why': 'Isolated environment you own: reviewed operations run without per-command approval. '
+                           'Syntax review, in-scope binding, the worker ceiling, and the container firewall still '
+                           'apply. Model analysis sees redacted metadata only.'},
+    'ctf': {'label': 'CTF', 'intensity': 'standard', 'approval': 'none', 'model_sharing': 'redacted_metadata',
             'retention_days': 30, 'validity_days': 7,
             'why': 'Event-bounded challenge: same autonomy as Lab, expiring with the event window you set.'},
     'authorized_pentest': {'label': 'Pentest', 'intensity': 'standard', 'approval': 'sensitive', 'model_sharing': 'deny',
@@ -424,6 +427,8 @@ def requires_approval(profile: dict[str, Any] | None, risk: str) -> bool:
     if profile is None:
         return risk == 'red'
     level = profile.get('approval', 'sensitive')
+    if level == 'none':
+        return False
     return level == 'all' or risk == 'red' or (level == 'sensitive' and risk == 'orange')
 
 

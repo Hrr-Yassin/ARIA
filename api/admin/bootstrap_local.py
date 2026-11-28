@@ -11,12 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 async def main():
-    path = ROOT / '.local-lab/login.txt'
+    path = Path.home() / 'aria-secrets' / 'login.txt'
     if path.exists():
         password = next(line.removeprefix('Password: ') for line in path.read_text().splitlines()
                         if line.startswith('Password: '))
     else:
         password = secrets.token_urlsafe(24)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as file:
             file.write(f'URL: http://127.0.0.1:7000/login\nUsername: labadmin\nPassword: {password}\n')
@@ -33,7 +34,7 @@ async def main():
             return
     try:
         await create_admin('labadmin', password)
-        print('Local administrator created; credentials are in .local-lab/login.txt (private).')
+        print('Local administrator created; credentials are in ~/aria-secrets/login.txt (private).')
     finally:
         await engine.dispose()
 

@@ -2,11 +2,14 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock, patch
 
+from sqlalchemy import create_engine
+
 from api.auth import TokenData, create_token
-from api.routers.mission import public_model_attempt, team_event
+from api.routers.mission import public_model_attempt, recent_runs, team_event
 from llm.engagement_budget import ModelLimits, admission_snapshot
 from memory.campaign_observability import append_operation
 from memory.command_registry import CommandEntry
+from memory.database_models import AutonomousRun, PentestSession
 from tests.support import OfflineCase
 
 TS = '2026-11-17T12:00:00Z'
@@ -25,17 +28,70 @@ class MissionControlTests(OfflineCase):
         self.model = {'provider': 'local', 'model': 'configured-review-model'}
         self.replay_summary = self.enterContext(patch('api.routers.mission.web_replay_summary',
             AsyncMock(return_value={'records': 0, 'pending_cancellations': 0, 'unknown_outcomes': 0}), create=True))
+        self.run_history = self.enterContext(patch('api.routers.mission.recent_runs', AsyncMock(return_value=None)))
 
     async def test_operations_retains_unconfirmed_web_cancellations_independently(self):
         self.replay_summary.return_value = {'records': 4, 'pending_cancellations': 1, 'unknown_outcomes': 2}
+        self.run_history.side_effect = RuntimeError('private run store error')
         with patch('api.routers.mission.recent_worker_receipts', AsyncMock(return_value=[])), \
              patch('api.routers.mission.recent_authorizations', AsyncMock(side_effect=RuntimeError('private-error'))):
             response = await self.client.get(f'/api/mission/{SID}/operations', headers=self.headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json().get('web_replays'), self.replay_summary.return_value)
         self.assertIsNone(response.json()['authorizations'])
+        self.assertIsNone(response.json()['run_history'])
         self.replay_summary.assert_awaited_once_with(SID, OWNER)
-        self.assertNotIn('private-error', response.text)
+        self.assertNotIn('private', response.text)
+
+    async def test_run_history_reads_only_selected_session_metadata_and_preserves_legacy_unknowns(self):
+        created = datetime.fromisoformat(TS).replace(tzinfo=None)
+        private = 'fixture-private-value'
+        engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
+        sessions, runs = PentestSession.__table__, AutonomousRun.__table__
+        with engine.begin() as db:
+            sessions.create(db)
+            runs.create(db)
+            db.execute(sessions.insert(), [
+                {'id': sid, 'user_id': owner, 'target': private}
+                for sid, owner in ((SID, OWNER), ('same-owner', OWNER), ('other-owner', 'foreign'))
+            ])
+            db.execute(runs.insert(), [
+                {'id': 'blocked-run', 'session_id': SID, 'state': 'blocked', 'updated_at': created,
+                 'snapshot': {'goal': 'discovery', 'steps_taken': 0, 'successful_steps': 0, 'max_steps': 2,
+                              'reason_code': 'model_tariff_invalid', 'reason': private,
+                              'original_objective': private, 'activity_tail': [private]}},
+                {'id': 'legacy-run', 'session_id': SID, 'state': 'failed', 'updated_at': created,
+                 'snapshot': {'goal': private, 'steps_taken': 'invalid', 'reason_code': 'raw private text'}},
+                *({'id': sid + '-run', 'session_id': sid, 'state': 'blocked',
+                   'updated_at': created + timedelta(seconds=1), 'snapshot': {}}
+                  for sid in ('same-owner', 'other-owner'))
+            ])
+            context = AsyncMock()
+            context.__aenter__.return_value.execute = AsyncMock(side_effect=db.execute)
+            self.run_history.side_effect = recent_runs
+            with patch('api.routers.mission.async_session', return_value=context), \
+                 patch('api.routers.mission.recent_worker_receipts', AsyncMock(return_value=[])), \
+                 patch('api.routers.mission.recent_authorizations', AsyncMock(return_value=None)):
+                response = await self.client.get(f'/api/mission/{SID}/operations', headers=self.headers)
+                short = await recent_runs(SID, OWNER, 1)
+                foreign = await recent_runs(SID, 'foreign', 50)
+        self.assertEqual(response.status_code, 200)
+        history = response.json()['run_history']
+        self.assertEqual([row['id'] for row in history['records']], ['legacy-run', 'blocked-run'])
+        legacy, blocked = history['records']
+        self.assertIsNone(legacy['goal'])
+        self.assertIsNone(legacy['reason_code'])
+        self.assertIsNone(legacy['steps_taken'])
+        self.assertEqual(blocked['reason_code'], 'model_tariff_invalid')
+        self.assertEqual(blocked['steps_taken'], 0)
+        self.assertEqual(blocked['successful_steps'], 0)
+        self.assertEqual(blocked['updated_at'], TS)
+        self.assertNotIn('private', response.text)
+        self.assertTrue(short.truncated)
+        self.assertEqual(len(short.records), 1)
+        self.assertFalse(history['truncated'])
+        self.assertEqual(foreign.records, [])
 
     async def test_stop_response_keeps_pending_web_replays_unconfirmed(self):
         for worker_pending, web_pending in ((0, 1), (1, 0), (0, 0)):

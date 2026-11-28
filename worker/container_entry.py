@@ -11,10 +11,29 @@ from pathlib import Path
 from worker.policy import firewall
 
 
-def verify_limits(large: bool = False, root: Path = Path('/sys/fs/cgroup')) -> None:
+# Fallback for plans prepared before per-adapter envelopes were recorded in the
+# plan itself; the controller now pins the reviewed envelope under 'resources'.
+LEGACY_LARGE_ADAPTERS = frozenset({'playwright', 'zap'})
+REVIEWED_LIMITS = frozenset({(256, 64), (1024, 128)})
+
+
+def expected_limits(plan: dict | None) -> tuple[int, int]:
+    plan = plan if isinstance(plan, dict) else {}
+    resources = plan.get('resources')
+    if resources is None:
+        large = plan.get('adapter_name') in LEGACY_LARGE_ADAPTERS
+        return (1024, 128) if large else (256, 64)
+    if isinstance(resources, dict):
+        pair = (resources.get('memory_mib'), resources.get('pids'))
+        if pair in REVIEWED_LIMITS and all(type(value) is int for value in pair):
+            return pair
+    raise RuntimeError('Unreviewed resource envelope')
+
+
+def verify_limits(plan: dict | None = None, root: Path = Path('/sys/fs/cgroup')) -> None:
     """Fail closed when a runtime silently ignores requested resource limits."""
-    memory = (1024 if large else 256) * 1024 * 1024
-    pids = 128 if large else 64
+    memory_mib, pids = expected_limits(plan)
+    memory = memory_mib * 1024 * 1024
     try:
         actual_memory = int((root / 'memory.max').read_text().strip())
         actual_pids = int((root / 'pids.max').read_text().strip())

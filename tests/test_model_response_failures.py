@@ -76,10 +76,13 @@ class ModelResponseFailureTests(OfflineCase):
                 self.assertEqual(await self.reject_review({'success': False, 'error': code}), code)
 
     def test_budget_error_rejects_untrusted_codes_without_crashing(self):
-        from llm.planner_errors import budget_error
+        from llm.planner_errors import budget_error, public_error
         for code in ([], {}, None, 5, 'private-sentinel'):
             with self.subTest(code=code):
                 self.assertEqual(budget_error(HTTPException(409, {'code': code})),
                                  'model_budget_denied')
         self.assertEqual(budget_error(HTTPException(409, {'code': 'model_accounting_inconsistent'})),
                          'model_accounting_inconsistent')
+        expired = HTTPException(409, {'code': 'model_tariff_invalid', 'message': 'private quote detail'})
+        self.assertEqual(budget_error(expired), 'model_tariff_invalid')
+        self.assertIn('expired or invalid', public_error(budget_error(expired)))

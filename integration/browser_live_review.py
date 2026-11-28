@@ -19,7 +19,7 @@ async def main():
     if os.environ.get('ARIA_LIVE_REVIEW') != '1':
         raise SystemExit('Set ARIA_LIVE_REVIEW=1 to test the running deployment')
     OUT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    login = dict(line.split(': ', 1) for line in (ROOT / '.local-lab/login.txt').read_text().splitlines())
+    login = dict(line.split(': ', 1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
     results, errors, failures = [], [], []
     async with async_playwright() as pw:
         browser = await pw.firefox.launch(headless=True)

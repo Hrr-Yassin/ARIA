@@ -5,7 +5,7 @@ After=aria.service
 [Service]
 Type=oneshot
 WorkingDirectory=@PROJECT@
-ExecStart=@PROJECT@/.venv/bin/python -m deploy.lab.observe_infrastructure --state @PROJECT@/.local-lab/operational-reliability/supervision/current.json
+ExecStart=@PROJECT@/.venv/bin/python -m api.admin.observe_infrastructure --state @PROJECT@/.local-lab/operational-reliability/supervision/current.json
 TimeoutStartSec=15
 Restart=no
 NoNewPrivileges=true

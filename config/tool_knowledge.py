@@ -9,7 +9,7 @@ CATALOG = Path(__file__).with_name('tool_knowledge.json')
 
 def catalog() -> list[dict]:
     """Read reviewed descriptive data, without imports, installations or dispatch."""
-    if CATALOG.stat().st_size > 100000:
+    if CATALOG.stat().st_size > 200000:
         raise ValueError('Tool knowledge catalog exceeds its bound')
     rows = json.loads(CATALOG.read_text())['tools']
     if len({row['tool'] for row in rows}) != len(rows):
