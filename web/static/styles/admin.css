@@ -114,3 +114,11 @@ tr:hover td{background:var(--hover)}
 @keyframes pulse-run{0%,100%{opacity:1}50%{opacity:.4}}
 
 .section{display:none}.section.active{display:block}
+/* Recent activity rows: time, actor and a two-line clamped message. */
+.log-list{display:grid}
+.log-item{display:grid;grid-template-columns:48px 110px minmax(0,1fr);gap:12px;align-items:baseline;padding:9px 16px;border-top:1px solid var(--border);font-size:13px;line-height:1.45}
+.log-item:first-child{border-top:0}
+.log-time{font-family:var(--mono,monospace);font-size:11px;color:var(--t3,var(--t2))}
+.log-user{font-size:12px;font-weight:600;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log-action{color:var(--t1,inherit);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+@media(max-width:640px){.log-item{grid-template-columns:44px minmax(0,1fr)}.log-user{display:none}}

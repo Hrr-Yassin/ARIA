@@ -2,6 +2,7 @@
 PentestAI v10 — Main Application
 FastAPI backend serving API + Web UI on Ubuntu.
 """
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -25,7 +26,15 @@ from api.routers import sessions as sessions_router
 from api.routers import reports as reports_router
 from api.routers import api_keys as api_keys_router
 from api.routers import admin as admin_router
+from api.routers import application_map as application_map_router
+from api.routers import engagement_profiles as engagement_profiles_router
+from api.routers import team as team_router
+from api.routers import programs as programs_router
 from api.routers import burp as burp_router
+from api.routers import tool_registry as tool_registry_router
+from api.routers import tool_operations as tool_operations_router
+from api.routers import coding as coding_router
+from api.routers import mission as mission_router
 from config.settings import settings
 from memory.database_models import init_db
 from memory.session_manager import session_manager
@@ -44,6 +53,54 @@ def _source_build_id():
 
 SERVER_BUILD = _source_build_id()
 log = structlog.get_logger(__name__)
+
+
+async def _shutdown_resources(retention_task: asyncio.Task) -> None:
+    """Attempt every cleanup stage; failed reconciliation never means success."""
+    from agents.autonomous_engine import autonomous_engine
+    from orchestrator.browser_mapping import browser_mapping
+    from orchestrator.campaign_supervisor import campaign_supervisor
+    from memory.worker_jobs import worker_jobs
+    from memory.vector_store import vector_store
+
+    failures = []
+    cancelled = False
+
+    async def attempt(name, operation):
+        nonlocal cancelled
+        try:
+            await operation()
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception as error:
+            failures.append(name)
+            log.error("shutdown_stage_failed", stage=name, error_type=type(error).__name__)
+
+    async def stop_retention():
+        retention_task.cancel()
+        await asyncio.gather(retention_task, return_exceptions=True)
+
+    await attempt('campaign_supervisor', campaign_supervisor.stop)
+    await attempt('retention', stop_retention)
+    await attempt('browser', browser_mapping.close)
+    await attempt('autonomous_engine', autonomous_engine.shutdown)
+    # Reconciliation preserves uncertain outcomes. Its failure must not skip
+    # already scheduled cancellation cleanup or closing local connections.
+    await attempt('worker_reconciliation', worker_jobs.recover)
+    await attempt('worker_cleanup', worker_jobs.drain_cleanup)
+    if session_manager._redis:
+        try:
+            await vector_store.persist(session_manager._redis)
+        except Exception:
+            log.warning("vector_cache_flush_failed")
+        except asyncio.CancelledError:
+            cancelled = True
+    await attempt('session_connections', session_manager.close)
+    if cancelled:
+        raise asyncio.CancelledError
+    if failures:
+        raise RuntimeError('ARIA shutdown incomplete: ' + ', '.join(failures))
+    log.info("ARIA shutdown")
 
 
 @asynccontextmanager
@@ -67,8 +124,18 @@ async def lifespan(app: FastAPI):
     await worker_jobs.recover()
     from memory.autonomous_runs import run_store
     await run_store.recover()
+    from memory.team_tasks import team_store
+    await team_store.recover()
     from memory.web_actions import web_actions
     await web_actions.recover()
+
+    from memory.application_map import application_map
+    await application_map.purge_expired()
+
+    # Start the durable campaign supervisor only after run checkpoints and
+    # worker jobs have been reconciled.
+    from orchestrator.campaign_supervisor import campaign_supervisor
+    campaign_supervisor.start()
 
     # Ensure report directory
     Path(settings.REPORT_OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
@@ -76,19 +143,14 @@ async def lifespan(app: FastAPI):
     log.info("ARIA ready",
              api_port=settings.API_PORT,
              web_port=settings.WEB_PORT)
-    yield
-
-    from agents.autonomous_engine import autonomous_engine
-    await autonomous_engine.shutdown()
-    await worker_jobs.recover()
-    await worker_jobs.drain_cleanup()
-    if session_manager._redis:
-        try:
-            await vector_store.persist(session_manager._redis)
-        except Exception:
-            log.warning("vector_cache_flush_failed")
-    await session_manager.close()
-    log.info("ARIA shutdown")
+    retention_task = asyncio.create_task(application_map.retention_loop())
+    reconcile_task = asyncio.create_task(worker_jobs.reconcile_loop())
+    try:
+        yield
+    finally:
+        reconcile_task.cancel()
+        await asyncio.gather(reconcile_task, return_exceptions=True)
+        await _shutdown_resources(retention_task)
 
 
 app = FastAPI(
@@ -110,25 +172,44 @@ app.add_middleware(
 @app.middleware("http")
 async def request_correlation(request: Request, call_next):
     import uuid
+    import time
     from structlog.contextvars import bound_contextvars
+    from memory.campaign_observability import correlation_scope
     # Generate locally: arbitrary caller headers never become log fields.
     request_id = uuid.uuid4().hex
-    with bound_contextvars(request_id=request_id):
-        response = await call_next(request)
-        log.info("http_request", method=request.method, status=response.status_code)
+    started = time.monotonic_ns()
+    with bound_contextvars(request_id=request_id), correlation_scope(
+            f"http-{request_id[:24]}"):
+        status = None
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        finally:
+            duration_ms = (time.monotonic_ns() - started) / 1e6
+            log.info("http_request", method=request.method, status=status,
+                     handler_ms=duration_ms)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-ARIA-Build"] = SERVER_BUILD
+    response.headers["X-ARIA-Handler-Ms"] = f"{duration_ms:.6f}"
     return response
 
 
 # ── Routers ──────────────────────────────────────────────────────────────
 
+app.include_router(application_map_router.router, prefix="/api/application-map", tags=["application-map"])
+app.include_router(engagement_profiles_router.router, prefix="/api/engagements", tags=["engagement-profiles"])
+app.include_router(team_router.router, prefix="/api/team", tags=["team-tasks"])
+app.include_router(programs_router.router, prefix="/api/programs", tags=["program-policies"])
 app.include_router(burp_router.router, prefix="/api/burp", tags=["burp-community"])
+app.include_router(tool_registry_router.router, prefix="/api", tags=["tool-registry"])
+app.include_router(tool_operations_router.router, prefix="/api", tags=["tool-operations"])
+app.include_router(coding_router.router, prefix="/api/coding", tags=["coding-review"])
 app.include_router(pentest_router.router, prefix="/api", tags=["pentest"])
 app.include_router(sessions_router.router, prefix="/api/session", tags=["sessions"])
 app.include_router(reports_router.router, prefix="/api/report", tags=["reports"])
 app.include_router(api_keys_router.router, prefix="/api/keys", tags=["api-keys"])
 app.include_router(admin_router.router, prefix="/api/admin", tags=["admin"])
+app.include_router(mission_router.router, prefix="/api/mission", tags=["mission-control"])
 
 
 # ── Auth Endpoints ───────────────────────────────────────────────────────
@@ -178,6 +259,45 @@ async def health():
     return {"status": "ok", "version": settings.APP_VERSION}
 
 
+@app.get("/api/capabilities")
+async def capabilities(user: TokenData = Depends(get_current_user)) -> dict:
+    """Describe supported profiles separately from current worker availability."""
+    import asyncio
+    from config.security_tool_registry import WorkerAdvertisement
+    from memory.worker_jobs import worker_jobs
+    worker = {"status": "not_configured", "available_tools": []}
+    authenticated_http = False
+    if settings.KALI_AGENT_URL:
+        worker["status"] = "unreachable"
+        try:
+            async with asyncio.timeout(3):
+                advertised = await worker_jobs.client.capabilities()
+            validated = WorkerAdvertisement.model_validate(advertised)
+            worker = {"status": "online", "available_tools": sorted(set(validated.tools) & {"curl", "nmap"})}
+            version = advertised.get("authenticated_http_version")
+            authenticated_http = type(version) is int and version == 1
+        except Exception:
+            pass  # Never expose endpoint, credentials, or transport errors.
+    return {
+        "worker": worker,
+        "application_mapping": {
+            "saved_evidence": True,
+            "authenticated_http_worker": authenticated_http,
+            "browser_enabled": settings.BROWSER_MAPPING_ENABLED,
+            "approval_required": True,
+            "methods": ["GET", "HEAD"],
+            "max_response_bytes": 32768,
+            "max_timeout_seconds": 10,
+        },
+        "supported_profiles": ["HTTP requests with curl", "Bounded Nmap TCP scans"],
+        "unavailable": ["Arbitrary shell commands", "Nmap scripts, raw and UDP scans",
+                        "Post-access execution", "Burp Scanner"],
+        "burp_connector_enabled": bool(settings.BURP_COMMUNITY_ENABLED
+                                      and settings.BURP_CONNECTOR_USER_ID == user.user_id),
+        "expertise_validation": "Live specialist expertise has not been established",
+    }
+
+
 @app.get("/api/ready")
 async def readiness():
     import asyncio
@@ -190,7 +310,9 @@ async def readiness():
                 await conn.execute(text("SELECT 1"))
     except Exception:
         return JSONResponse({"status": "unavailable", "database": False}, status_code=503)
-    return {"status": "ready", "database": True, "version": settings.APP_VERSION}
+    cache = await session_manager.cache_available()
+    return {"status": "ready", "database": True, "cache": cache,
+            "cache_optional": True, "degraded": not cache, "version": settings.APP_VERSION}
 
 
 class ProfileUpdate(BaseModel):
@@ -266,6 +388,23 @@ async def serve_chat(session_id: str):
     raise HTTPException(404, "Not found")
 
 
+@app.get("/dashboard", response_class=HTMLResponse)
+async def serve_dashboard():
+    built = WEB_DIR / "static" / "mission" / "index.html"
+    if built.is_file():
+        # Vite fingerprints asset URLs. Revalidate the shell on each navigation.
+        return HTMLResponse(built.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
+    return await serve_legacy_dashboard()
+
+
+@app.get("/dashboard/legacy", response_class=HTMLResponse)
+async def serve_legacy_dashboard():
+    f = WEB_DIR / "dashboard.html"
+    if f.exists():
+        return render_page(f)
+    raise HTTPException(404, "dashboard.html not found")
+
+
 # Only explicit UI routes and the confined StaticFiles mount serve files.
 @app.get("/login.html", response_class=HTMLResponse)
 async def login_alias():
@@ -280,6 +419,11 @@ async def admin_alias():
 @app.get("/index.html", response_class=HTMLResponse)
 async def index_alias():
     return await serve_ui()
+
+
+@app.get("/dashboard.html", response_class=HTMLResponse)
+async def dashboard_alias():
+    return await serve_dashboard()
 
 
 @app.get("/{path:path}")

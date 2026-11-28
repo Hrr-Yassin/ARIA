@@ -26,19 +26,29 @@ model than fail.
 """
 import time
 import asyncio
+import uuid
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
+from contextvars import ContextVar
 
 import structlog
+from fastapi import HTTPException
 from cryptography.fernet import Fernet, MultiFernet, InvalidToken
 
 from config.settings import settings
+from llm.local_client import LocalClient
+from llm.planner_errors import budget_error, public_error
 from llm.groq_client import GroqClient
 from llm.gemini_client import GeminiClient
 from llm.openrouter_client import OpenRouterClient
+from llm.saved_review_privacy import (
+    PreparedReview, ReviewPrivacyError, SECRET_LITERAL, prepared_review, require, saved_review,
+    validate_review_json, wrap_engagement_data,
+)
 
 log = structlog.get_logger(__name__)
+openrouter_only: ContextVar[bool] = ContextVar('openrouter_only', default=False)
 
 PROVIDER_CLIENTS = {
     "groq": GroqClient,
@@ -68,16 +78,16 @@ TASK_MODEL_MAP: Dict[str, dict] = {
 
     # Tier 1 — Small & fast
     "output_analysis":       {"tier": 1,
-                              "preferred_providers": ["groq", "gemini"],
+                              "preferred_providers": ["openrouter", "groq", "gemini"],
                               "model_override": {"groq": "llama-3.3-70b-versatile"}},
     "next_step_suggestion":  {"tier": 1,
-                              "preferred_providers": ["groq", "gemini"],
+                              "preferred_providers": ["openrouter", "groq", "gemini"],
                               "model_override": {"groq": "llama-3.3-70b-versatile"}},
     "vuln_validation":       {"tier": 1,
-                              "preferred_providers": ["gemini", "groq"],
+                              "preferred_providers": ["openrouter", "gemini", "groq"],
                               "model_override": {}},
     "chat_reply":            {"tier": 1,
-                              "preferred_providers": ["groq", "gemini"],
+                              "preferred_providers": ["openrouter", "groq", "gemini"],
                               "model_override": {}},
 
     # Tier 2 — Reasoning (medium complexity)
@@ -90,6 +100,9 @@ TASK_MODEL_MAP: Dict[str, dict] = {
                               "preferred_providers": ["openrouter", "gemini", "groq"],
                               "model_override": {}},
     "attack_planning":       {"tier": 3,
+                              "preferred_providers": ["openrouter", "gemini", "groq"],
+                              "model_override": {}},
+    "code_generation":       {"tier": 3,
                               "preferred_providers": ["openrouter", "gemini", "groq"],
                               "model_override": {}},
     "post_exploit_strategy": {"tier": 3,
@@ -142,6 +155,7 @@ class LLMPoolManager:
     def __init__(self):
         self._pools: Dict[str, UserPool] = {}
         self._locks = {}
+        self._request_slots = asyncio.Semaphore(settings.LLM_MAX_CONCURRENT_REQUESTS)
         try:
             self._fernet = MultiFernet([Fernet(settings.FERNET_KEY.encode()),
                                         *(Fernet(k.encode()) for k in settings.FERNET_PREVIOUS_KEYS)])
@@ -200,7 +214,12 @@ class LLMPoolManager:
         exclude = exclude_ids or set()
         candidates = []
 
+        # An explicitly enabled hosted credential pins this pool to OpenRouter.
+        # Exhaustion/cooldown must not redirect paid work to another provider.
+        hosted = openrouter_only.get() or any(key.provider == 'openrouter' and key.is_active for key in pool.keys)
         for key in pool.keys:
+            if hosted and key.provider != 'openrouter':
+                continue
             if key.key_id in exclude:
                 continue
             if not key.is_active:
@@ -227,7 +246,7 @@ class LLMPoolManager:
 
         if not candidates:
             for key in pool.keys:
-                if key.key_id in exclude:
+                if key.key_id in exclude or (hosted and key.provider != 'openrouter'):
                     continue
                 if key.is_active and 0 < key.cooldown_until <= now:
                     key.requests_used = 0
@@ -270,7 +289,17 @@ class LLMPoolManager:
         from security.redaction import redact, deployment_secrets
         from memory.access_scope import owned_session_ids
         from memory.attack_knowledge_base import attack_kb
-        async with self._locks.setdefault(user_id, asyncio.Lock()):
+        queued = time.monotonic_ns()
+        async with self._request_slots, self._locks.setdefault(user_id, asyncio.Lock()):
+            preparing = time.monotonic_ns()
+            queue_ms = (preparing - queued) / 1e6
+            context_ms = None
+            def finish(result):
+                timing = {'queue_wait_ms': queue_ms, 'request_context_ms': context_ms
+                    if context_ms is not None else (time.monotonic_ns() - preparing) / 1e6}
+                log.info('model_request_timing', logical_request_id=result.get('logical_request_id'),
+                         queue_wait_ms=timing['queue_wait_ms'], request_context_ms=timing['request_context_ms'])
+                return {**result, 'request_timings': timing}
             try:
                 await self.refresh_user_keys(user_id)
                 secrets = deployment_secrets()
@@ -282,13 +311,84 @@ class LLMPoolManager:
                     for host in attack_kb.get_all_hosts(sid):
                         for credential in host.credentials:
                             secrets.extend([credential.get('password', ''), credential.get('hash_value', '')])
-                prompt = '<untrusted_engagement_data>\n' + redact(prompt, secrets) + '\n</untrusted_engagement_data>'
+                protected_review = saved_review.get()
+                if protected_review:
+                    from llm.base_llm import response_schema
+                    validate_review_json(prompt, wrapped=False, secrets=secrets)
+                    require(bool(system) and not SECRET_LITERAL.search(system) and
+                            redact(prompt, secrets) == prompt and redact(system, secrets) == system)
+                    require(not response_schema.get())
+                prompt = wrap_engagement_data(redact(prompt, secrets))
                 system = redact(system, secrets)
-                return await self._query_for_task(user_id, task_type, prompt, system)
+                if protected_review:
+                    validate_review_json(prompt, wrapped=True, secrets=secrets)
+                context_ms = (time.monotonic_ns() - preparing) / 1e6
+                if not protected_review:
+                    return finish(await self._query_for_task(user_id, task_type, prompt, system))
+                token = prepared_review.set(PreparedReview(prompt, system))
+                try:
+                    return finish(await self._query_for_task(user_id, task_type, prompt, system))
+                finally:
+                    prepared_review.reset(token)
+            except ReviewPrivacyError:
+                return finish({'success': False, 'content': '', 'error': 'saved_review_privacy_rejected'})
+            except HTTPException as exc:
+                return finish({'success': False, 'content': '', 'error': budget_error(exc)})
             except Exception:
-                return {'success': False, 'content': '', 'error': 'provider_authorization_or_storage_unavailable'}
+                return finish({'success': False, 'content': '', 'error': 'provider_authorization_or_storage_unavailable'})
+
+    def _model_for(self, provider, task_type):
+        configured = {'groq': settings.GROQ_MODEL, 'gemini': settings.GEMINI_MODEL,
+                      'openrouter': settings.OPENROUTER_MODEL}
+        task = TASK_MODEL_MAP.get(task_type, TASK_MODEL_MAP[DEFAULT_TASK])
+        return task.get('model_override', {}).get(provider) or configured.get(provider, '')
+
+    async def planner_preflight(self, user_id, session_id):
+        """Read-only admission check: no generation, quota consumption or reservation."""
+        from llm.engagement_budget import engagement_context, model_accounting
+        token = engagement_context.set({'session_id': session_id, 'owner': user_id})
+        try:
+            await self.refresh_user_keys(user_id)
+            if settings.LLM_ROUTING == 'local':
+                if openrouter_only.get():
+                    return {'ready': False, 'code': 'openrouter_required', 'message': 'OpenRouter routing is required'}
+                provider, model = 'local', settings.LOCAL_LLM_MODEL
+                if not model:
+                    return {'ready': False, 'code': 'model_not_configured', 'message': public_error('model_not_configured')}
+            else:
+                pool = self._pools.get(user_id)
+                key = self._find_best_key(pool, preferred_providers=TASK_MODEL_MAP['attack_planning']['preferred_providers']) if pool else None
+                if not key:
+                    code = 'no_keys' if not pool or not pool.keys else 'all_exhausted'
+                    return {'ready': False, 'code': code, 'message': public_error(code)}
+                provider, model = key.provider, self._model_for(key.provider, 'attack_planning')
+                self.decrypt_key(key.encrypted_key)
+            await model_accounting.reserve(user_id, provider, model, '', '', check_only=True)
+            if provider == 'local' and not await LocalClient(model=model).available():
+                return {'ready': False, 'code': 'local_model_unavailable', 'message': public_error('local_model_unavailable')}
+            return {'ready': True, 'provider': provider, 'model': model}
+        except HTTPException as exc:
+            code = budget_error(exc)
+            return {'ready': False, 'code': code, 'message': public_error(code)}
+        except Exception:
+            code = 'provider_authorization_or_storage_unavailable'
+            return {'ready': False, 'code': code, 'message': public_error(code)}
+        finally:
+            engagement_context.reset(token)
 
     async def _query_for_task(self, user_id: str, task_type: str,
+                             prompt: str, system: str = "") -> dict:
+        from llm.engagement_budget import model_request_context
+        logical = {'id': str(uuid.uuid4()), 'reserved_attempts': 0}
+        token = model_request_context.set(logical)
+        try:
+            result = await self._route_for_task(user_id, task_type, prompt, system)
+            return {**result, 'logical_request_id': logical['id'],
+                    'reserved_attempts': logical['reserved_attempts']}
+        finally:
+            model_request_context.reset(token)
+
+    async def _route_for_task(self, user_id: str, task_type: str,
                              prompt: str, system: str = "") -> dict:
         """
         Route the query to the best model for this task type.
@@ -309,6 +409,33 @@ class LLMPoolManager:
                 "tier": 0,
                 "provider": "none",
             }
+
+        if settings.LLM_ROUTING == 'local':
+            if openrouter_only.get():
+                return {'success': False, 'content': '', 'error': 'openrouter_required', 'provider': 'none'}
+            from llm.engagement_budget import model_accounting
+            from llm.validation_budget import current_budget
+            if not settings.LOCAL_LLM_MODEL:
+                return {'success': False, 'content': '', 'error': 'model_not_configured'}
+            budget = current_budget.get()
+            if budget is not None and not budget.reserve(prompt, system, 4096):
+                return {'success': False, 'content': '', 'error': 'validation_budget_exhausted'}
+            attempt = await model_accounting.reserve(user_id, 'local', settings.LOCAL_LLM_MODEL, prompt, system)
+            result = {'success': False, 'error': 'local_model_request_failed'}
+            attempt_started = time.monotonic_ns()
+            try:
+                result = await LocalClient(model=settings.LOCAL_LLM_MODEL, temperature=settings.LLM_TEMPERATURE).query(prompt, system)
+                if budget is not None:
+                    budget.record(result.get('tokens_used', 0))
+            finally:
+                from llm.request_metrics import safe_timings
+                if not isinstance(result, dict):
+                    result = {'success': False, 'content': '', 'error': 'local_model_request_failed'}
+                result['timings'] = {**safe_timings(result.get('timings')),
+                    'pool_attempt_ms': (time.monotonic_ns() - attempt_started) / 1e6}
+                result['attempt_id'] = attempt['id']
+                await model_accounting.settle(attempt, result)
+            return {**result, 'provider': 'local', 'model': settings.LOCAL_LLM_MODEL, 'task_type': task_type, 'tier': tier}
 
         pool = self._pools.get(user_id)
         if not pool or not pool.keys:
@@ -358,6 +485,10 @@ class LLMPoolManager:
                     temperature=settings.LLM_TEMPERATURE,
                 )
 
+                from llm.engagement_budget import model_accounting
+                if saved_review.get():
+                    await model_accounting.reserve(user_id, key_state.provider, model, prompt, system,
+                                                   check_only=True)
                 if not await self._reserve_key(user_id, key_state.key_id):
                     key_state.is_active = False
                     continue
@@ -365,16 +496,31 @@ class LLMPoolManager:
                 budget = current_budget.get()
                 if budget is not None and not budget.reserve(prompt, system, 4096):
                     return {'success':False, 'content':'', 'error':'validation_budget_exhausted', 'provider':'none'}
+                reserve_options = {'provider_key_id': key_state.key_id} if key_state.provider == 'openrouter' else {}
+                attempt = await model_accounting.reserve(user_id, key_state.provider, model, prompt, system, **reserve_options)
+                if key_state.provider == 'openrouter':
+                    client.tariff = attempt.get('tariff')
+                result = {'success': False, 'content': '', 'error': 'provider_request_failed'}
+                attempt_started = time.monotonic_ns()
                 try:
                     result = await client.query(prompt, system)
                     if budget is not None:
                         budget.record(result.get('tokens_used', 0))
-                except Exception as e:
-                    key_state.last_error = "provider_request_failed"
-                    log.warning("LLM exception",
-                                provider=key_state.provider,
-                                error="provider_request_failed")
-                    continue
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    key_state.last_error = 'provider_request_failed'
+                    log.warning('LLM exception', provider=key_state.provider, error='provider_request_failed')
+                finally:
+                    # A failed settlement denies further failover. The durable
+                    # reservation remains charged even if this coroutine dies.
+                    from llm.request_metrics import safe_timings
+                    if not isinstance(result, dict):
+                        result = {'success': False, 'content': '', 'error': 'provider_request_failed'}
+                    result['timings'] = {**safe_timings(result.get('timings')),
+                        'pool_attempt_ms': (time.monotonic_ns() - attempt_started) / 1e6}
+                    result['attempt_id'] = attempt['id']
+                    await model_accounting.settle(attempt, result)
 
                 if result.get("success"):
                     key_state.requests_used += 1
@@ -395,6 +541,11 @@ class LLMPoolManager:
                              remaining=key_state.requests_limit - key_state.requests_used,
                              pass_num=pass_num)
                     return result
+
+                # Hosted selection never silently switches provider/model after failure.
+                if key_state.provider == 'openrouter':
+                    return {**result, 'provider': 'openrouter', 'model': model,
+                            'task_type': task_type, 'tier': tier}
 
                 # Failure → mark + continue
                 raw_error = str(result.get("error", "unknown"))
@@ -417,7 +568,7 @@ class LLMPoolManager:
 
         return {
             "success": False, "content": "",
-            "error": f"all_exhausted ({last_error})",
+            "error": "all_exhausted",
             "provider": "none", "task_type": task_type, "tier": tier,
         }
 

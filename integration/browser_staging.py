@@ -64,7 +64,7 @@ async def main():
                 context=await pw.firefox.launch_persistent_context(profile,headless=True,viewport={'width':1440,'height':1000},accept_downloads=True)
                 page=await context.new_page(); page.on('pageerror',lambda exc:errors.append(str(exc)))
                 try:
-                    login=dict(line.split(': ',1) for line in (ROOT/'.local-lab/login.txt').read_text().splitlines())
+                    login=dict(line.split(': ',1) for line in (Path.home() / 'aria-secrets' / 'login.txt').read_text().splitlines())
                     await page.goto(BASE+'/login'); await page.locator('#username').fill(login['Username']); await page.locator('#password').fill(login['Password']); await page.locator('#login-btn').click(); await page.wait_for_url(BASE+'/')
                     token=await page.evaluate("localStorage.getItem('pentestai_token')"); headers={'Authorization':'Bearer '+token}
                     async def api(path,method='get',data=None):

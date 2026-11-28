@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════
- * PentestAI v10 — Tactical Terminal Frontend
+ * ARIA research workspace frontend
  *
  * Wires up:
  *   • Chat flow with ARIA (send/receive messages, render commands/findings)
@@ -24,6 +24,12 @@ const state = {
   token:     localStorage.getItem('pentestai_token') || '',
   skill:     localStorage.getItem('skill') || 'intermediate',
   autoActive: false,
+  autoRunStatus: '',
+  autoRunReason: '',
+  autoStartNotice: '',
+  autoRunId: '',
+  autoEventSequence: 0,
+  autoReconciling: false,
   autoStarting: false,
   booting: true,
   runGeneration: 0,
@@ -33,6 +39,7 @@ const state = {
   ws:        null,
   autoStep:  0,
   autoMaxSteps: 12,
+  autoRunMaxSteps: null,
   pendingApprovals: [],
   goalSelect: 'discovery',
   sessionEpoch: 0,
@@ -56,8 +63,12 @@ const el = {
   autoLog:    $('auto-log'),
   autoLines:  $('auto-log-lines'),
   autoCount:  $('auto-log-counter'),
+  autoActivity: $('auto-run-activity'),
+  autoRunState: $('auto-run-state'),
+  autoRunReason: $('auto-run-reason'),
+  autoStartNotice: $('auto-start-notice'),
+  autoHistoryLink: $('auto-history-link'),
   thinking:   $('thinking-indicator'),
-  autoRun:    $('auto-running-indicator'),
   targetChip: $('target-chip'),
   targetVal:  $('target-value'),
   inputTarget: $('input-target-chip'),
@@ -82,6 +93,7 @@ const el = {
   toastContainer: $('toast-container'),
   approvalBanner: $('approval-banner'),
   approvalDetail: $('approval-detail'),
+  approvalExpiry: $('approval-expiry'),
   approvalCommand: $('approval-command'),
   btnApprove: $('approval-approve'),
   btnReject:  $('approval-reject'),
@@ -117,6 +129,9 @@ async function api(path, opts = {}) {
     state.authExpired = true;
     state.sessionId = "";
     state.autoActive = false;
+    state.autoRunStatus = '';
+    state.autoRunReason = '';
+    state.autoStartNotice = '';
     if (state.ws && typeof state.ws.close === "function") state.ws.close();
     state.ws = null;
     state.token = "";
@@ -127,13 +142,17 @@ async function api(path, opts = {}) {
     window.location.href = '/login.html';
     return null;
   }
+  if (resp.ok && opts.responseType === 'blob') return await resp.blob();
   const ct = resp.headers.get('content-type') || '';
   const data = ct.includes('application/json')
     ? await resp.json().catch(() => ({}))
     : await resp.text();
   if (!resp.ok) {
     const msg = (data && data.detail) || resp.statusText;
-    throw new Error(msg);
+    const error = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    error.status = resp.status;
+    error.code = typeof msg?.code === 'string' ? msg.code : '';
+    throw error;
   }
   return data;
 }
@@ -524,6 +543,11 @@ async function toggleAuto() {
 
 async function startAuto() {
   if (state.autoStarting || state.booting) return;
+  const objective = el.input.value.trim();
+  if (objective.length > 2000) {
+    toast('warn', 'Objective too long', 'Use at most 2,000 characters for an autonomous objective.');
+    return;
+  }
   const sid = state.sessionId;
   const epoch = state.sessionEpoch;
   if (!state.target) {
@@ -541,32 +565,85 @@ async function startAuto() {
   try {
     const res = await api(`/api/pentest/${state.sessionId}/autonomous/start`, {
       method: 'POST',
-      body: { goal: state.goalSelect || 'discovery', target: state.target, max_steps: state.autoMaxSteps, auto_risk_threshold: el.riskThreshold.value || 'green_only' },
+      body: { goal: state.goalSelect || 'discovery', target: state.target, max_steps: state.autoMaxSteps, auto_risk_threshold: el.riskThreshold.value || 'green_only', ...(objective ? {objective} : {}) },
     });
     if (state.sessionId !== sid || state.sessionEpoch !== epoch) return;
-    if (res && (res.status === 'started' || res.status === 'already_running')) {
+    const started = res?.status === 'started';
+    const blocked = res?.run_state === 'blocked' || res?.status === 'blocked';
+    const newRun = started || blocked || (res?.status === 'already_running' && res.run_id && res.run_id !== state.autoRunId);
+    state.autoStartNotice = '';
+    if (newRun) {
+      state.autoRunId = res.run_id || '';
+      state.autoEventSequence = 0;
+      state.autoRunReason = '';
+      state.autoStep = Number.isSafeInteger(res.steps_taken) ? res.steps_taken : (started ? 0 : null);
+      state.autoRunMaxSteps = Number.isSafeInteger(res.max_steps) ? res.max_steps : (started ? state.autoMaxSteps : null);
+      resetAutoRunView();
+    }
+    if (started || res?.status === 'already_running') {
+      if (newRun) state.autoRunStatus = '';
       state.autoActive = true;
       updateAutoUI();
       connectAutoWS();
       toast('success', 'AUTO mode active',
             `Goal: ${state.goalSelect || 'discovery'}`);
+    } else if (blocked) {
+      if (state.ws) { state.ws.close(); state.ws = null; }
+      state.autoActive = false;
+      state.autoRunStatus = 'blocked';
+      state.autoRunReason = res.reason || 'The server recorded a blocked start.';
+      updateAutoUI();
+      renderAutoLine({status: 'blocked', action: state.autoRunReason});
+      toast('warn', 'AUTO start blocked', state.autoRunReason);
     } else {
-      toast('warn', res?.run_state || 'Auto', res?.reason || res?.status || 'unknown');
+      showAutoStartIssue();
     }
   } catch (exc) {
-    toast('danger', 'Auto start failed', exc.message);
+    if (state.sessionId === sid && state.sessionEpoch === epoch) showAutoStartIssue(exc);
   } finally {
     state.autoStarting = false;
     el.autoBtn.disabled = false;
   }
 }
 
+function showAutoStartIssue(error) {
+  const status = error?.status;
+  if (status >= 400 && status < 500) {
+    const explanation = error.code === 'campaign_active' ? 'An existing campaign is active.'
+      : error.code === 'profile_denied' ? 'The engagement authorization profile denied the request.'
+      : error.code === 'capability_blocked' ? 'Engagement policy blocked the requested capability.'
+      : status === 403 ? 'Access or engagement policy denied the request.' : '';
+    state.autoStartNotice = [`Start refused (HTTP ${status}).`, explanation].filter(Boolean).join(' ');
+  } else {
+    state.autoStartNotice = 'Start outcome unavailable. Reload the workspace to check the saved run.';
+  }
+  updateAutoUI();
+  toast('warn', 'AUTO start', state.autoStartNotice);
+}
+
 async function stopAuto() {
+  const sid = state.sessionId;
+  const epoch = state.sessionEpoch;
   state.runGeneration += 1;
   try {
-    const stopped = await api(`/api/pentest/${state.sessionId}/autonomous/stop`, { method: 'POST' });
-    if (stopped?.pending) { toast('warn', 'Cancellation pending', 'Worker termination is not confirmed'); return; }
+    const stopped = await api(`/api/pentest/${sid}/autonomous/stop`, { method: 'POST' });
+    if (state.sessionId !== sid || state.sessionEpoch !== epoch || !stopped) return;
+    if (stopped.pending || stopped.status === 'cancellation_pending') {
+      state.autoRunStatus = 'cancellation_pending';
+      state.autoRunReason = 'Termination has not been confirmed.';
+      updateAutoUI();
+      toast('warn', 'Cancellation pending', state.autoRunReason);
+      return;
+    }
+    if (stopped.status !== 'stopped') {
+      toast('warn', 'Stop outcome unavailable', 'Check the saved run in Operations.');
+      return;
+    }
     state.autoActive = false;
+    state.autoRunStatus = 'cancelled';
+    state.autoRunReason = 'Stop confirmed by the server.';
+    state.pendingApprovals = [];
+    el.approvalBanner.classList.add('hidden');
     updateAutoUI();
     if (state.ws) { state.ws.close(); state.ws = null; }
     toast('info', 'AUTO stopped', 'Autonomous cycle ended');
@@ -576,16 +653,32 @@ async function stopAuto() {
 }
 
 function updateAutoUI() {
-  if (state.autoActive) {
-    el.autoBtn.dataset.state = 'on';
-    el.autoLabel.textContent = 'AUTONOMOUS — RUNNING';
-    el.autoLog.classList.remove('hidden');
-    el.autoRun.classList.remove('hidden');
-  } else {
-    el.autoBtn.dataset.state = 'off';
-    el.autoLabel.textContent = 'Auto mode';
-    el.autoRun.classList.add('hidden');
-  }
+  const runState = state.autoRunStatus || (state.autoActive ? 'running' : '');
+  const runLabels = {
+    running: 'Running', planning: 'Planning', executing: 'Executing', restored: 'Restored',
+    awaiting_approval: 'Awaiting approval', blocked: 'Blocked', failed: 'Failed',
+    completed: 'Bounded objective complete', cancelled: 'Stopped', stopped: 'Stopped',
+    cancelling: 'Cancellation pending', cancellation_pending: 'Cancellation pending', paused: 'Paused',
+  };
+  const label = Object.hasOwn(runLabels, runState) ? runLabels[runState] : 'Status unavailable';
+  const maximum = runState ? state.autoRunMaxSteps : state.autoMaxSteps;
+  el.autoCount.textContent = state.autoStep === null ? 'Steps unknown'
+    : maximum === null ? `${state.autoStep} ${state.autoStep === 1 ? 'step' : 'steps'} recorded`
+    : `step ${state.autoStep} / ${maximum}`;
+  el.autoCount.hidden = !runState;
+  el.autoLog.dataset.state = runState;
+  el.autoRunState.textContent = runState ? label : '';
+  el.autoRunReason.textContent = state.autoRunReason;
+  el.autoRunReason.hidden = !state.autoRunReason;
+  el.autoStartNotice.textContent = state.autoStartNotice;
+  el.autoStartNotice.hidden = !state.autoStartNotice;
+  el.autoHistoryLink.href = '/dashboard?view=operations&sid=' + encodeURIComponent(state.sessionId);
+  if (runState || state.autoStartNotice) el.autoLog.classList.remove('hidden');
+  else el.autoLog.classList.add('hidden');
+
+  el.autoBtn.dataset.state = state.autoActive ? 'on' : 'off';
+  el.autoLabel.textContent = runState === 'completed' ? 'AUTO · Complete'
+    : runState ? 'AUTO · ' + label : 'Auto mode';
 }
 
 // ── WebSocket ──────────────────────────────────────────────────────────
@@ -594,6 +687,7 @@ function connectAutoWS() {
   const url = `${proto}//${location.host}/api/pentest/ws/${state.sessionId}/auto`;
   let ws;
   try {
+    if (state.ws) { state.ws.close(); state.ws = null; }
     ws = new WebSocket(url);
   } catch (exc) {
     toast('danger', 'WebSocket', exc.message);
@@ -605,7 +699,7 @@ function connectAutoWS() {
   ws.onopen = () => ws.send(JSON.stringify({ token: state.token }));
 
   ws.onmessage = (e) => {
-    if (state.ws !== ws || state.sessionEpoch !== epoch) return;
+    if (state.ws !== ws || state.sessionEpoch !== epoch || state.autoStarting) return;
     let ev;
     try { ev = JSON.parse(e.data); } catch { return; }
     handleAutoEvent(ev);
@@ -621,18 +715,40 @@ function connectAutoWS() {
 }
 
 function handleAutoEvent(ev) {
+  if (ev.session_id && ev.session_id !== state.sessionId) return;
+  if (ev.run_id && state.autoRunId && ev.run_id !== state.autoRunId) return;
+  if (ev.run_id && !state.autoRunId) state.autoRunId = ev.run_id;
+  const previousSequence = state.autoEventSequence;
+  if (ev.event_sequence !== undefined) {
+    if (!Number.isSafeInteger(ev.event_sequence) || ev.event_sequence <= state.autoEventSequence) return;
+    state.autoEventSequence = ev.event_sequence;
+  }
+  if (ev.stream_gap || ev.type === 'stream_gap' ||
+      (Number.isSafeInteger(ev.event_sequence) && ev.event_sequence > previousSequence + 1)) {
+    if (!state.autoReconciling) {
+      state.autoReconciling = true;
+      restoreRunStatus().finally(() => { state.autoReconciling = false; });
+    }
+  }
   switch (ev.type) {
     case 'auto_activity':
-      renderAutoLine(ev);
-      if (ev.step) {
-        state.autoStep = ev.step;
-        el.autoCount.textContent = `step ${ev.step} / ${state.autoMaxSteps}`;
+      if (ev.status === 'running') {
+        state.autoRunStatus = '';
+        state.autoRunReason = '';
       }
+      if (ev.step) state.autoStep = ev.step;
+      if (ev.status === 'running' || ev.step) updateAutoUI();
+      renderAutoLine(ev);
       if (ev.tool) addToolPill(ev.tool);
       if (ev.status === 'done') refreshKB();
       break;
 
     case 'waiting_approval':
+      if (ev.action_id && state.pendingApprovals.some(item => item.action_id === ev.action_id)) return;
+      state.autoStep = ev.step || state.autoStep;
+      state.autoRunStatus = 'awaiting_approval';
+      state.autoRunReason = ev.reason || 'This run is waiting for a human decision.';
+      updateAutoUI();
       state.pendingApprovals.push(ev);
       showApprovalBanner(ev);
       renderAutoLine(ev);
@@ -645,24 +761,43 @@ function handleAutoEvent(ev) {
       break;
 
     case 'goal_achieved':
-      toast('success', '🎯 Goal achieved', ev.action || '');
+      toast('success', 'Bounded objective complete', ev.action || '');
       renderAutoLine({...ev, type: 'auto_activity', status: 'done',
                        action: `🎯 ${ev.action}`});
       refreshKB();
+      break;
+
+    case 'mapping_candidates':
+      // Unverified by contract: shown in the log, never announced as a success.
+      renderAutoLine({...ev, type: 'auto_activity'});
       break;
 
     case 'auto_complete':
       renderAutoLine({...ev, type: 'auto_activity', status: ev.status || 'done',
                        action: ev.action || 'Autonomous cycle complete'});
       state.autoActive = false;
+      state.autoRunStatus = ev.status || 'unknown';
+      state.autoRunReason = ev.action || '';
       updateAutoUI();
       break;
 
     case 'auto_error':
       toast('danger', 'Auto error', ev.action || '');
       renderAutoLine({...ev, type: 'auto_activity', status: 'failed'});
+      state.autoRunStatus = 'failed';
+      state.autoRunReason = ev.action || '';
+      state.autoActive = false;
+      updateAutoUI();
       break;
   }
+}
+
+function resetAutoRunView() {
+  el.autoLines.textContent = '';
+  el.autoActivity.open = false;
+  el.autoActivity.hidden = true;
+  state.pendingApprovals = [];
+  el.approvalBanner.classList.add('hidden');
 }
 
 function renderAutoLine(ev) {
@@ -683,7 +818,7 @@ function renderAutoLine(ev) {
   if (ev.step) {
     const badge = document.createElement('span');
     badge.className = 'step-badge';
-    badge.textContent = `${ev.step}/${state.autoMaxSteps}`;
+    badge.textContent = state.autoRunMaxSteps === null ? String(ev.step) : `${ev.step}/${state.autoRunMaxSteps}`;
     line.appendChild(badge);
   }
 
@@ -700,6 +835,7 @@ function renderAutoLine(ev) {
   }
 
   el.autoLines.appendChild(line);
+  el.autoActivity.hidden = false;
   el.autoLines.scrollTop = el.autoLines.scrollHeight;
 
   if (ev.kb_updates && ev.kb_updates.length) {
@@ -721,10 +857,30 @@ function renderAutoLine(ev) {
 }
 
 // ── Approval banner ────────────────────────────────────────────────────
+function commandForReview(command) {
+  if (!command.startsWith('aria-tool ') || command.length > 16384) return command;
+  try {
+    const encoded = command.slice(10).replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+    const operation = JSON.parse(new TextDecoder().decode(bytes));
+    if (operation.schema_version !== 1 || typeof operation.tool !== 'string' ||
+        !operation.parameters || typeof operation.parameters !== 'object' || Array.isArray(operation.parameters)) return command;
+    return `${operation.tool} (typed operation)\n${JSON.stringify(operation.parameters, null, 2)}\nExact authorization: ${command}`;
+  } catch (_) {
+    return command;
+  }
+}
+
 function showApprovalBanner(req) {
+  const step = req.step ?? req.step_number;
+  const reason = req.reason || req.purpose || '';
   el.approvalDetail.textContent =
-      `Step ${req.step}: ${req.reason || req.purpose || ''}`;
-  el.approvalCommand.textContent = req.command || req.action || '';
+      Number.isSafeInteger(step) ? [`Step ${step}`, reason].filter(Boolean).join(' · ') : reason;
+  const expiry = typeof req.expires_at === 'number' ? new Date(req.expires_at * 1000) : null;
+  el.approvalExpiry.textContent = expiry && Number.isFinite(expiry.getTime())
+    ? (expiry.getTime() <= Date.now() ? 'Expired ' : 'Expires ') + expiry.toLocaleString()
+    : 'Expiry unavailable';
+  el.approvalCommand.textContent = commandForReview(req.command || req.action || '');
   el.approvalBanner.classList.remove('hidden');
   el.btnApprove.dataset.actionId = req.action_id;
   el.btnReject.dataset.actionId  = req.action_id;
@@ -1271,12 +1427,18 @@ function switchSession(s) {
   Object.values(el.bodies).forEach(root=>root.textContent="");
   if (state.ws) { state.ws.close(); state.ws = null; }
   state.autoActive = false;
-  state.pendingApprovals = [];
-  el.autoLines.textContent = '';
+  state.autoRunStatus = '';
+  state.autoRunReason = '';
+  state.autoStartNotice = '';
+  state.autoRunId = '';
+  state.autoEventSequence = 0;
+  resetAutoRunView();
   state.autoStep = 0;
+  state.autoRunMaxSteps = null;
   toolsRun.clear();
-  el.approvalBanner.classList.add('hidden');
   state.sessionId = s.session_id;
+  if (window.AriaTeam && window.AriaTeam.reset) window.AriaTeam.reset();
+  if (window.AriaReports && window.AriaReports.reset) window.AriaReports.reset();
   localStorage.setItem('current_session', s.session_id);
   el.sessionName.textContent = s.name || s.session_id.slice(0, 8);
   setTarget(s.target || '');
@@ -1299,23 +1461,63 @@ async function restoreRunStatus() {
   try {
     const status = await api(`/api/pentest/${sid}/autonomous/status`);
     if (state.sessionId !== sid || state.sessionEpoch !== epoch || state.runGeneration !== runGeneration || !status) return;
+    if (status.run_id && status.run_id === state.autoRunId && Number.isSafeInteger(status.event_sequence)
+        && status.event_sequence < state.autoEventSequence) return;
+    if (status.run_id && status.run_id !== state.autoRunId) {
+      state.autoRunId = status.run_id;
+      state.autoEventSequence = 0;
+      resetAutoRunView();
+    }
     state.autoActive = Boolean(status.active);
-    state.autoMaxSteps = status.max_steps || 12;
+    const missionState = status.mission?.state;
+    state.autoRunStatus = ['cancellation_pending', 'cancelled', 'paused'].includes(missionState)
+      ? missionState : status.run_state || '';
+    state.autoRunReason = status.run_state ? status.mission?.reason || status.reason ||
+      (status.waiting_approval ? 'This run is waiting for a human decision.' : '') : '';
+    state.autoRunMaxSteps = Number.isSafeInteger(status.max_steps) ? status.max_steps : null;
+    state.autoStep = Number.isSafeInteger(status.steps_taken) ? status.steps_taken : null;
+    state.autoMaxSteps = state.autoRunMaxSteps ?? 12;
+    if (el.maxStepsInput) el.maxStepsInput.value = state.autoMaxSteps;
+    if (el.maxStepsValue) el.maxStepsValue.textContent = state.autoMaxSteps;
     updateAutoUI();
-    if (status.active) connectAutoWS();
-    else if (status.run_state) renderAutoLine({status: status.run_state, action: status.reason || status.run_state});
+    if (status.active && (!state.ws || state.ws.readyState > 1)) connectAutoWS();
+    if (status.active && status.waiting_approval) {
+      const approvals = await api(`/api/pentest/${sid}/autonomous/approvals`);
+      if (state.sessionEpoch !== epoch || state.runGeneration !== runGeneration || !state.autoActive
+          || (status.run_id && status.run_id !== state.autoRunId)) return;
+      for (const req of (Array.isArray(approvals?.pending) ? approvals.pending : [])) {
+        if (!state.pendingApprovals.some(item => item.action_id === req.action_id)) {
+          state.pendingApprovals.push(req);
+          showApprovalBanner({...req, step: req.step_number || req.step});
+        }
+      }
+    }
   } catch (exc) {
-    if (state.sessionEpoch === epoch) toast('warn', 'Run status unavailable', exc.message);
+    if (state.sessionEpoch !== epoch || state.runGeneration !== runGeneration) return;
+    if (!state.autoActive && !state.autoRunStatus) {
+      state.autoRunStatus = 'unknown';
+      state.autoStep = null;
+      updateAutoUI();
+    }
+    toast('warn', 'Run status unavailable', exc.message);
   }
 }
 
 async function createNewSession() {
   const target = prompt('Target (IP or URL):');
   if (!target) return;
+  const portInput = prompt('Allowed TCP ports (comma separated; leave blank for no engagement port restriction):', '');
+  if (portInput === null) return;
+  const parts = portInput.trim() ? portInput.split(',').map(p => p.trim()) : [];
+  if (parts.some(p => !/^\d+$/.test(p) || Number(p) < 1 || Number(p) > 65535)) {
+    toast('warn', 'Invalid ports', 'Enter comma-separated TCP ports from 1 to 65535.');
+    return;
+  }
+  const ports = [...new Set(parts.map(Number))];
   try {
     const res = await api('/api/session/new', {
       method: 'POST',
-      body: { target, name: `Session ${new Date().toLocaleString()}` },
+      body: { target, name: `Session ${new Date().toLocaleString()}`, scope: {targets: [target], exclusions: [], ...(ports.length ? {ports} : {})} },
     });
     if (res && res.session_id) {
       switchSession(res);
@@ -1331,11 +1533,30 @@ function openSettings() {
   el.settingsPanel.classList.remove('hidden');
   el.settingsPanel.setAttribute('aria-hidden','false');
   loadLLMKeys();
+  loadExecutionCapabilities();
   api('/api/profile').then(profile => {
     if (!profile?.skill_level) return;
     state.skill = profile.skill_level;
     document.querySelectorAll('input[name="skill"]').forEach(radio => radio.checked=radio.value===state.skill);
   }).catch(exc => toast('warn','Profile unavailable',exc.message));
+}
+async function loadExecutionCapabilities() {
+  const summary = $('execution-capabilities');
+  summary.textContent = 'Checking worker availability…';
+  try {
+    const result = await api('/api/capabilities');
+    if (!result?.worker) throw new Error('Capabilities unavailable');
+    const worker = result.worker;
+    if (worker.status === 'online') {
+      summary.textContent = `Worker online. Available supported tools: ${worker.available_tools.join(', ') || 'none'}.`;
+    } else {
+      summary.textContent = worker.status === 'not_configured'
+        ? 'Worker is not configured. Execution is unavailable.'
+        : 'Worker is unreachable. Execution availability could not be verified.';
+    }
+  } catch (_) {
+    summary.textContent = 'Capabilities could not be loaded. Reopen settings to retry.';
+  }
 }
 function closeSettings() {
   el.settingsPanel.classList.add('hidden');
@@ -1395,6 +1616,9 @@ async function addKey() {
 
 // ── Bindings ───────────────────────────────────────────────────────────
 function bindEvents() {
+  el.autoActivity.addEventListener('toggle', () => {
+    if (el.autoActivity.open) el.autoLines.scrollTop = el.autoLines.scrollHeight;
+  });
   // Send button & Enter
   el.sendBtn.onclick = sendMessage;
   el.input.addEventListener('keydown', (e) => {
@@ -1489,6 +1713,9 @@ async function boot() {
   state.booting = true;
   el.autoBtn.disabled = true;
   bindEvents();
+  if (window.AriaTeam) window.AriaTeam.init({api, getContext: () => ({sessionId:state.sessionId, epoch:state.sessionEpoch})});
+  if (window.AriaReports) window.AriaReports.init({api, getContext: () => ({sessionId:state.sessionId, epoch:state.sessionEpoch})});
+  if (window.AriaPrograms) window.AriaPrograms.init({api, getContext: () => ({sessionId:state.sessionId, epoch:state.sessionEpoch})});
   updatePhaseUI();
   await loadSessions();
   if (state.sessionId) {
@@ -1499,6 +1726,16 @@ async function boot() {
         setTarget(s.target || '');
         state.phase = s.phase || 'scope';
         updatePhaseUI();
+        if (window.location.hash === '#model-budget' &&
+            window.location.pathname === '/chat/' + encodeURIComponent(s.session_id)) {
+          openSettings();
+          const budget = $('model-budget');
+          budget.open = true;
+          $('team-refresh').click();
+          const summary = budget.querySelector('summary');
+          summary.focus();
+          summary.scrollIntoView({block: 'start'});
+        }
       }
     } catch {}
     await restoreChat();
@@ -1506,7 +1743,7 @@ async function boot() {
     await restoreRunStatus();
   } else {
     addAriaMessage({
-      text: 'Welcome to PentestAI v10. Create a session to begin, then set a '
+      text: 'Welcome to ARIA. Create a session to begin, then set a '
           + 'target and either chat your goal or click AUTO to run the '
           + 'collaborative loop.\n\nRemember: any red-risk step (exploit, '
           + 'brute-force) will pause the autonomous cycle and ask for your '

@@ -41,6 +41,19 @@ class BurpTests(OfflineCase):
         self.assertNotEqual(data['summary']['authentication_context'],'anonymous')
         self.assertIn('request_b64',data['original'])
 
+    async def test_retained_query_does_not_relax_replay_or_scope(self):
+        from orchestrator.execution_policy import PolicyError
+
+        path = '/fixture?item=one&item=two'
+        raw, response = pair(path)
+        scope = {'targets': ['192.0.2.1'], 'ports': [80]}
+        self.assertEqual(inspect_pair('http://192.0.2.1' + path, raw, response, scope,
+                                      retained_only=True)['summary']['parameters'], ['item'])
+        with self.assertRaises(PolicyError):
+            inspect_pair('http://192.0.2.1' + path, raw, response, scope)
+        with self.assertRaises(PolicyError):
+            inspect_pair('http://198.51.100.1' + path, raw, response, scope, retained_only=True)
+
     async def test_digest_deduplicates_same_pair_and_retains_context(self):
         raw,response=pair()
         first=inspect_pair('http://192.0.2.1/',raw,response,{'targets':['192.0.2.1']})

@@ -78,6 +78,23 @@ class WorkerServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
 
+    async def test_capabilities_report_configured_pins_without_starting_jobs(self):
+        from security_tools.adapters import contract_digest
+        from security_tools.worker_profiles import Profile
+        image = 'sha256:' + 'a' * 64
+        self.service.profiles = {'nmap': Profile(image_id=image, tool_version='7.93', binary_sha256='b' * 64)}
+        payload = (await self.client.get('/capabilities')).json()
+        self.assertEqual(payload['typed_profile_pins'], {
+            'nmap.tcp.connect.v1': {'declared_version': '7.93', 'image_id': image}})
+        self.assertEqual(payload.get('typed_registry_sha256'), contract_digest())
+        with patch('security_tools.adapters.contract_digest', side_effect=OSError('fixture-private')):
+            unavailable = await self.client.get('/capabilities')
+        self.assertEqual(unavailable.status_code, 200)
+        self.assertIsNone(unavailable.json()['typed_registry_sha256'])
+        self.assertEqual(unavailable.json()['typed_profile_pins'], payload['typed_profile_pins'])
+        self.assertNotIn('fixture-private', unavailable.text)
+        self.assertEqual(self.runtime.creates, 0)
+
     async def test_authentication_all_routes_and_request_bounds(self):
         job = request()
         self.client.headers.clear()
@@ -86,11 +103,40 @@ class WorkerServerTests(unittest.IsolatedAsyncioTestCase):
                 ('POST', '/jobs/' + job['job_id'] + '/cancel', {'session_id': job['session_id']})]:
             self.assertEqual((await self.client.request(method, path, json=data)).status_code, 401)
         self.client.headers['Authorization'] = 'Bearer ' + self.token
-        self.assertTrue((await self.client.get('/capabilities')).json()['network_scope'])
+        capabilities = (await self.client.get('/capabilities')).json()
+        self.assertTrue(capabilities['network_scope'])
+        self.assertEqual(capabilities['execution_constraints'], {
+            'version': 1, 'networks': ['192.0.2.0/24'], 'tcp_ports': [443, 8080]})
         self.assertEqual((await self.client.post('/jobs', content=b'x' * 16385)).status_code, 413)
         for change in [{'job_id': '../escape'}, {'timeout': True}, {'timeout': 301}, {'scope': None}]:
             self.assertEqual((await self.client.post('/jobs', json={**job, **change})).status_code, 422)
         self.assertEqual(self.runtime.creates, 0)
+
+    async def test_opt_in_image_inventory_reports_only_configured_pins(self):
+        from security_tools.worker_profiles import Profile
+
+        image = 'sha256:' + 'a' * 64
+        missing = 'sha256:' + 'b' * 64
+        self.service.profiles = {
+            'nmap': Profile(image_id=image, tool_version='7.93', binary_sha256='d' * 64),
+            'semgrep': Profile(image_id=missing, tool_version='1.99.0', binary_sha256='e' * 64),
+        }
+        runtime = DockerRuntime(image)
+        runtime.cli = AsyncMock(return_value=(0, (image[7:] + '\nsha256:' + 'c' * 64 + '\n').encode(), b''))
+        self.service.runtime = runtime
+        default = await self.client.get('/capabilities')
+        self.assertNotIn('typed_image_inventory', default.json())
+        runtime.cli.assert_not_awaited()
+        response = await self.client.get('/capabilities?include_image_inventory=true')
+        self.assertEqual(response.json()['typed_image_inventory'], {
+            'status': 'checked', 'images': {'nmap.tcp.connect.v1': True, 'semgrep.source.scan.v1': False},
+        })
+        runtime.cli.assert_awaited_once_with('image', 'ls', '--all', '--no-trunc', '--format', '{{.ID}}',
+                                             timeout=1.5, limit=120000)
+        runtime.cli.return_value = (0, b'invalid output', b'private diagnostics')
+        response = await self.client.get('/capabilities?include_image_inventory=true')
+        self.assertEqual(response.json()['typed_image_inventory'], {'status': 'unavailable'})
+        self.assertNotIn('private diagnostics', response.text)
 
     async def test_duplicate_and_changed_payload_across_controller_restart(self):
         job = request()
@@ -217,7 +263,7 @@ class WorkerServerTests(unittest.IsolatedAsyncioTestCase):
         captured = []
         async def handler(req):
             if req.url.path == '/capabilities':
-                return httpx.Response(200, json={'protocol': 'aria-jobs-v1', 'idempotency': True, 'cancellation': True, 'network_scope': True})
+                return httpx.Response(200, json={'protocol': 'aria-jobs-v1', 'idempotency': True, 'cancellation': True, 'network_scope': True, 'tools': ['curl']})
             data = json.loads(req.content)
             captured.append(data)
             return httpx.Response(200, json={**data, 'state': 'succeeded', 'exit_code': 0})

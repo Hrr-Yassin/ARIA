@@ -24,6 +24,13 @@ class Submission(BaseModel):
     command: str = Field(min_length=1, max_length=4096)
     timeout: int = Field(ge=1, le=300)
     scope: dict
+    protected_http: str | None = Field(default=None, max_length=12000)
+
+
+class Retention(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    session_id: str
+    expires_at: str = Field(max_length=50)
 
 
 class Cancellation(BaseModel):
@@ -53,7 +60,18 @@ async def body(request: Request, model: type[BaseModel]) -> dict:
         raise HTTPException(422, 'Invalid worker request') from None
 
 
-def create_app(service: WorkerService | None = None, token: str | None = None) -> FastAPI:
+def stop_without_ownership() -> None:
+    """End this process at once: it can no longer record anything or fence a second worker.
+
+    A service manager restarts it (Restart=on-failure), and startup recovery then cancels what it left
+    behind. Staying up would only answer 503 and leave containers running until someone noticed.
+    """
+    os.write(2, b'Worker database ownership was lost; stopping so that a restart can reconcile\n')
+    os._exit(70)
+
+
+def create_app(service: WorkerService | None = None, token: str | None = None,
+               on_ownership_lost=stop_without_ownership) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         if service is None:
@@ -73,7 +91,13 @@ def create_app(service: WorkerService | None = None, token: str | None = None) -
                 ownership.open()
                 await store.open()
                 await runtime.check()
-                app.state.service = WorkerService(store, runtime, ceiling, allowed_ports)
+                from security_tools.worker_profiles import load_profiles
+                profiles = load_profiles(os.environ.get('WORKER_ADAPTER_PROFILES'))
+                for profile in profiles.values():
+                    code, _, _ = await runtime.cli('image', 'inspect', profile.image_id)
+                    if code:
+                        raise RuntimeError('Configured adapter image is not installed')
+                app.state.service = WorkerService(store, runtime, ceiling, allowed_ports, profiles=profiles)
                 app.state.token = secret
                 await app.state.service.recover()
             except BaseException:
@@ -87,6 +111,8 @@ def create_app(service: WorkerService | None = None, token: str | None = None) -
                     app.state.healthy = True
                 except Exception:
                     app.state.healthy = False
+                    if getattr(app.state.service.store, 'lost', False):
+                        on_ownership_lost()
                 await asyncio.sleep(.5)
         app.state.healthy = True
         task = asyncio.create_task(monitor())
@@ -115,11 +141,37 @@ def create_app(service: WorkerService | None = None, token: str | None = None) -
             raise HTTPException(401, 'Worker authentication required')
 
     @app.get('/capabilities', dependencies=[Depends(authenticate)])
-    async def capabilities():
+    async def capabilities(include_image_inventory: bool = False):
         if not app.state.healthy:
             raise HTTPException(503, 'Worker reconciliation unavailable')
-        return {'protocol': 'aria-jobs-v1', 'idempotency': True, 'cancellation': True,
-                'network_scope': True, 'tools': ['curl', 'nmap'], 'max_timeout': 300}
+        from worker.http_profile import available, specialties_available
+        from security_tools.adapters import ADAPTERS, contract_digest
+
+        try:
+            typed_registry_sha256 = contract_digest()
+        except OSError:
+            typed_registry_sha256 = None
+        profiles = app.state.service.profiles
+        inventory = {}
+        if include_image_inventory:
+            try:
+                installed = await app.state.service.runtime.installed_images() if profiles else set()
+            except (OSError, RuntimeError, TimeoutError):
+                inventory['typed_image_inventory'] = {'status': 'unavailable'}
+            else:
+                inventory['typed_image_inventory'] = {'status': 'checked', 'images': {
+                    ADAPTERS[name].capability: profile.image_id in installed for name, profile in profiles.items()}}
+        return {'specialist_http_version': 1 if specialties_available() else 0, 'authenticated_http_version': 1 if available() else 0, 'protocol': 'aria-jobs-v1', 'idempotency': True, 'cancellation': True,
+                'execution_constraints': {'version': 1, 'networks': list(app.state.service.ceiling),
+                                          'tcp_ports': sorted(app.state.service.allowed_ports)},
+                'network_scope': True, 'program_policy_version': 1,
+                'tools': sorted({'curl', 'nmap', *profiles}), 'max_timeout': 300,
+                'typed_registry_sha256': typed_registry_sha256,
+                **inventory,
+                'typed_adapters': {ADAPTERS[name].capability: 1 for name in profiles},
+                'typed_profile_pins': {
+                    ADAPTERS[name].capability: {'declared_version': profile.tool_version, 'image_id': profile.image_id}
+                    for name, profile in profiles.items()}}
 
     @app.post('/jobs', dependencies=[Depends(authenticate)])
     async def submit(request: Request):
@@ -128,7 +180,14 @@ def create_app(service: WorkerService | None = None, token: str | None = None) -
         data = await body(request, Submission)
         identifier(data['job_id'])
         identifier(data['session_id'])
+        if data['protected_http'] is None:
+            data.pop('protected_http')
         return await app.state.service.submit(data)
+
+    @app.post('/jobs/{job_id}/retention', dependencies=[Depends(authenticate)])
+    async def retention(job_id: str, request: Request):
+        data = await body(request, Retention)
+        return await app.state.service.retention(identifier(job_id), identifier(data['session_id']), data['expires_at'])
 
     @app.get('/jobs/{job_id}', dependencies=[Depends(authenticate)])
     async def status(job_id: str):

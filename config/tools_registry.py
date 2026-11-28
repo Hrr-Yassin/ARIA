@@ -288,6 +288,29 @@ TOOL_AGENT_MAP = {
     "msfconsole": "exploit", "msfvenom": "exploit",
     "hydra": "exploit", "john": "exploit", "hashcat": "exploit",
     "smbclient": "scan", "enum4linux": "scan", "crackmapexec": "scan",
+    # Reconnaissance / OSINT
+    "assetfinder": "recon", "dnsx": "recon", "fierce": "recon",
+    "shodan": "recon", "cewl": "recon",
+    # Host and network scanning
+    "unicornscan": "scan", "naabu": "scan", "zmap": "scan",
+    "arp-scan": "scan", "ike-scan": "scan",
+    # Service enumeration
+    "onesixtyone": "scan", "snmpwalk": "scan", "snmp-check": "scan",
+    "nbtscan": "scan", "ldapsearch": "scan", "rpcclient": "scan",
+    "netexec": "scan",
+    # Web reconnaissance and scanning
+    "feroxbuster": "scan", "dirsearch": "scan", "wafw00f": "recon",
+    "whatweb": "recon", "arjun": "scan",
+    # Vulnerability analysis
+    "wapiti": "vuln", "commix": "vuln", "dalfox": "vuln",
+    # Password attacks and credential tools
+    "crunch": "exploit", "medusa": "exploit", "ncrack": "exploit",
+    # Exploitation and protocol tooling
+    "beef": "exploit", "impacket": "exploit",
+    # Traffic capture and analysis
+    "responder": "exploit", "bettercap": "exploit", "mitmproxy": "recon",
+    # Wireless
+    "aircrack-ng": "exploit",
 }
 
 

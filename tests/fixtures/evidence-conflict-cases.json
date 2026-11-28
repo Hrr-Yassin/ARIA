@@ -1,0 +1,15 @@
+[
+  {"id":"same-context-allow-forbidden","expected":"candidate","change":{"status":403}},
+  {"id":"same-context-allow-unauthorized","expected":"candidate","change":{"status":401,"observed_at":"2026-01-01T00:01:00+00:00"}},
+  {"id":"known-role-session-difference","expected":"request_context_differs","change":{"status":403,"request_key":"different-role-session"}},
+  {"id":"temporal-change","expected":"temporal_difference","change":{"status":403,"observed_at":"2026-01-01T00:01:01+00:00"}},
+  {"id":"missing-time","expected":"incomparable","change":{"status":403,"observed_at":null}},
+  {"id":"missing-auth-context","expected":"incomparable","change":{"status":403,"request_key":null}},
+  {"id":"misleading-server-error","expected":"ambiguous_status_difference","change":{"status":500}},
+  {"id":"duplicate-capture","expected":"duplicate","change":{"capture_digest":"original"}},
+  {"id":"cross-engagement","expected":"incomparable","change":{"scope":"other-engagement","status":403}},
+  {"id":"stale-scope-revision","expected":"incomparable","change":{"scope":"updated-scope","status":403}},
+  {"id":"different-method","expected":"incomparable","change":{"method":"HEAD","status":403}},
+  {"id":"same-status","expected":"consistent_status","change":{"status":200}},
+  {"id":"only-auth-denial","expected":"ambiguous_status_difference","change":{"status":401},"base":{"status":403}}
+]

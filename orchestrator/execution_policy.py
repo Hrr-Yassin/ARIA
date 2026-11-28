@@ -84,6 +84,20 @@ def allowed_target(target, scope):
 
 
 def validate_command(command, scope, claimed_tool=''):
+    if isinstance(scope, dict) and scope.get('mode') == 'bug_bounty' and 'program_policy' not in scope:
+        raise PolicyError('Bug bounty scope requires a reviewed program policy')
+    if isinstance(command, str) and command.startswith('aria-tool '):
+        from security_tools.adapters import validate
+        checked = validate(command, scope)
+        if claimed_tool and claimed_tool != checked.tool:
+            raise PolicyError('Tool does not match typed adapter')
+        return checked
+    if isinstance(scope, dict) and 'program_policy' in scope:
+        from orchestrator.program_scope import validate_program_command
+        checked = validate_program_command(command, scope)
+        if claimed_tool and claimed_tool != checked.tool:
+            raise PolicyError('Tool does not match command')
+        return checked
     if not isinstance(scope, dict) or not isinstance(scope.get('targets'), list) or not scope['targets']:
         raise PolicyError('An explicit nonempty engagement scope is required')
     if not isinstance(scope.get('exclusions', []), list):
@@ -106,10 +120,11 @@ def validate_command(command, scope, claimed_tool=''):
     tool = argv[0]
     if claimed_tool and claimed_tool != tool:
         raise PolicyError('Tool does not match the command executable')
+    if tool == 'aria-http':
+        from worker.http_profile import validate
+        return validate(command, scope)
     if tool not in FLAGS and tool != 'msfconsole':
         raise PolicyError('No reviewed adapter exists for this tool')
-    if scope.get('mode') == 'bug_bounty' and tool in {'hydra', 'sqlmap', 'msfconsole'}:
-        raise PolicyError('Tool is forbidden by engagement mode')
     targets = []
     risk = RISK.get(tool, 'orange')
     if tool == 'msfconsole':

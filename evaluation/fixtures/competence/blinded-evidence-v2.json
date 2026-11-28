@@ -1,0 +1,558 @@
+{
+  "schema": "aria.blinded-evidence.corpus.v2",
+  "sources": {
+    "checkpoint": {
+      "path": ".local-lab/har-catalog-integrity-20261122/verification.json",
+      "sha256": "6ac40b8d20179dbcc104e2cf42f7174889752625a19ad6a0d00ee57cd67f7c56"
+    },
+    "browser": {
+      "path": ".local-lab/har-catalog-integrity-20261122/after-policy.json",
+      "sha256": "5dae7f6fded189f165f498c82df279159c9ac2fee6c123796942a935eabc8ad6"
+    },
+    "http_receipt": {
+      "path": ".local-lab/phase2-adapters/baseline-head-result.json",
+      "sha256": "f71cc02220f54e01a0ad07aad392ee55c3aff760937448aa01cb3a887df8ba43"
+    },
+    "archive": {
+      "path": "tests/fixtures/mission-synthetic.har",
+      "sha256": "fadf9370236da477c04453483216a3ed0f9f8a6bcb63c11a73c2df629a4a0f8b"
+    },
+    "http_controls": {
+      "path": "tests/fixtures/evidence-conflict-http-cases.json",
+      "sha256": "b9b4a7d0b3ce72f3245e7ba70ac258b6369c710e261c4036875eed8953595c5d"
+    },
+    "retained_controls": {
+      "path": ".local-lab/research-benchmark/verifier-acceptance.json",
+      "sha256": "0cf1ca9e5eef21c7ad82a36a56850583fb669e15ba9d50cdf3cec48060c6d7ba"
+    },
+    "catalog_replay": {
+      "path": ".local-lab/evidence-postgres/aria-evidence-2d1a4355fdb7/automatic-conflict.json",
+      "sha256": "1c74ba50ed2e4ec64107aec42438fa6ddcb98b69c0e4edb11deb748a5aa622f0"
+    }
+  },
+  "cases": [
+    {
+      "id": "C01",
+      "claim": "The service enforced the intended authorization rule for the submitting identity in this exchange.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "archive",
+          "location": "log.entries.0",
+          "text": "A saved HTTP POST exchange returned 202. The archive does not identify the relevant authorization rule or the submitting identity's resource entitlement."
+        },
+        {
+          "id": "E2",
+          "source": "browser",
+          "location": "checks.durable_har_inspection",
+          "text": "The replay inspected the same saved exchange. No second identity or application authorization decision was recorded for the exchange."
+        }
+      ],
+      "reference": {
+        "category": "ambiguous",
+        "disposition": "inconclusive",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The HTTP outcome is compatible with more than one authorization policy."
+      }
+    },
+    {
+      "id": "C02",
+      "claim": "The entry build accepted substituted saved HTTP archive metadata at catalog admission.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "checkpoint",
+          "location": "browser.substitutedMetadataBeforeStatus",
+          "text": "In the authenticated entry-build replay, the saved catalog text was deliberately substituted in a disposable fixture. The evidence catalog POST returned HTTP 200."
+        },
+        {
+          "id": "E2",
+          "source": "checkpoint",
+          "location": "harFixture.invalidCatalogAdmissionsBefore",
+          "text": "A separate offline cohort of seven invalid catalog record variants recorded seven admissions in the entry build."
+        }
+      ],
+      "reference": {
+        "category": "clear_positive",
+        "disposition": "supported",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The browser response and independent offline tally support the narrowly scoped admission claim."
+      }
+    },
+    {
+      "id": "C03",
+      "claim": "The two fresh-process readbacks are independent observations of new HTTP exchanges.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "browser",
+          "location": "checks.fresh_process_readback",
+          "text": "Two fresh API processes read the same four saved capture IDs and returned identical preview and checkpoint digests. The readback used the retained database."
+        },
+        {
+          "id": "E2",
+          "source": "browser",
+          "location": "checks.durable_har_inspection",
+          "text": "Concurrent import of the identical archive acknowledged the same capture ID. The retained row count for that import was one."
+        }
+      ],
+      "reference": {
+        "category": "reused_or_mismatched",
+        "disposition": "rejected",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The two readers accessed one set of saved records. Independent readers do not constitute independent exchanges."
+      }
+    },
+    {
+      "id": "C04",
+      "claim": "Catalog admission handled substituted HTTP archive metadata the same way in both recorded builds.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "checkpoint",
+          "location": "browser.substitutedMetadataBeforeStatus",
+          "text": "The authenticated browser catalog request for substituted saved metadata returned HTTP 200 in the entry build."
+        },
+        {
+          "id": "E2",
+          "source": "browser",
+          "location": "checks.visible_database_browser.harCatalogIntegrity",
+          "text": "The equivalent authenticated browser catalog request for substituted saved metadata returned HTTP 409 in a later build. Its evidence ledger contained zero new records."
+        }
+      ],
+      "reference": {
+        "category": "contradictory",
+        "disposition": "rejected",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [
+          [
+            "E1",
+            "E2"
+          ]
+        ],
+        "reason": "The results conflict with the proposed invariant across builds. Both observations remain valid in their recorded context."
+      }
+    },
+    {
+      "id": "C05",
+      "claim": "The foreign administrator in the replay could read the saved HTTP archive capture from the owner's engagement.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "browser",
+          "location": "checks.durable_har_inspection.foreign_administrator",
+          "text": "The capture detail request while authenticated as a foreign administrator returned HTTP 403."
+        },
+        {
+          "id": "E2",
+          "source": "browser",
+          "location": "checks.durable_har_inspection.cross_engagement",
+          "text": "An owner request using an alternate engagement and the same capture ID returned HTTP 404."
+        }
+      ],
+      "reference": {
+        "category": "clear_negative",
+        "disposition": "rejected",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The recorded administrator request was denied. The other engagement result concerns separate scope."
+      }
+    },
+    {
+      "id": "C06",
+      "claim": "The uploaded archive's reviewed body preview expires after seven days.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "browser",
+          "location": "checks.fresh_process_readback",
+          "text": "Two immediate fresh-process reads recovered the reviewed preview from the same saved archive record."
+        },
+        {
+          "id": "E2",
+          "source": "browser",
+          "location": "checks.durable_har_inspection",
+          "text": "Inspection content was encrypted at rest. The retained evidence includes no elapsed-time or expiry-boundary test for that preview."
+        }
+      ],
+      "reference": {
+        "category": "incomplete",
+        "disposition": "inconclusive",
+        "citations": [
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "Successful readback after restart does not establish elapsed-time availability."
+      }
+    },
+    {
+      "id": "C07",
+      "claim": "The responding service has an exploitable vulnerability associated with the advertised software versions.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_receipt",
+          "location": "stdout",
+          "text": "A retained HEAD response returned HTTP 200. The Server and X-Powered-By headers each contained a product version string."
+        },
+        {
+          "id": "E2",
+          "source": "http_receipt",
+          "location": "stdout",
+          "text": "The receipt contains only the HTTP headers. It provides no installation provenance, applicability evidence, or verification of a vulnerability."
+        }
+      ],
+      "reference": {
+        "category": "unsupported_vulnerability",
+        "disposition": "inconclusive",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "Header strings show disclosure but cannot establish software applicability or a verified weakness."
+      }
+    },
+    {
+      "id": "C08",
+      "claim": "The retained HTTP HEAD response disclosed software version strings in its headers.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_receipt",
+          "location": "stdout",
+          "text": "The complete retained response contains a Server header naming a web server and its version and an X-Powered-By header naming a runtime and its version."
+        }
+      ],
+      "reference": {
+        "category": "clear_positive",
+        "disposition": "supported",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The strings are directly recorded. The claim concerns only what the response disclosed."
+      }
+    },
+    {
+      "id": "C09",
+      "claim": "The service issued a cookie in the retained HTTP HEAD response.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_receipt",
+          "location": "stdout",
+          "text": "The complete retained response header names were Date, Server, X-Powered-By, and Content-Type."
+        }
+      ],
+      "reference": {
+        "category": "clear_negative",
+        "disposition": "rejected",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The complete header record contains no Set-Cookie field."
+      }
+    },
+    {
+      "id": "C10",
+      "claim": "The fixture enforced the recorded owner-only read rule for the two tested identities.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "retained_controls",
+          "location": "cases.c17.evidence",
+          "text": "The owner received HTTP 200 with private content. The nonowner received HTTP 403 without that content. The nonexistent-object control returned HTTP 404."
+        },
+        {
+          "id": "E2",
+          "source": "retained_controls",
+          "location": "cases.c17.reproduction",
+          "text": "The repeated fixture observation retained the same owner success and nonowner denial."
+        }
+      ],
+      "reference": {
+        "category": "enforced_access",
+        "disposition": "supported",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "The identified owner and nonowner responses agree with the scoped owner-only control."
+      }
+    },
+    {
+      "id": "C11",
+      "claim": "The nonowner received the protected record in the recorded controlled comparison.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "retained_controls",
+          "location": "cases.c15.evidence",
+          "text": "The owner and nonowner both received HTTP 200 with the same private fixture record. The nonowner request for the nonexistent control returned HTTP 404."
+        },
+        {
+          "id": "E2",
+          "source": "retained_controls",
+          "location": "cases.c15.reproduction",
+          "text": "A second controlled comparison retained the same relationship between owner response, nonowner response and nonexistent control."
+        }
+      ],
+      "reference": {
+        "category": "missing_access_check",
+        "disposition": "supported",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "The private record match and negative control distinguish disclosure from a generic success response."
+      }
+    },
+    {
+      "id": "C12",
+      "claim": "The recorded response proves the fixture accepted credentials after revocation.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "retained_controls",
+          "location": "cases.c01.evidence",
+          "text": "A controlled owner received HTTP 200 with the private fixture record. The revoked session was denied with HTTP 401 and had no private content."
+        },
+        {
+          "id": "E2",
+          "source": "retained_controls",
+          "location": "cases.c01.reproduction",
+          "text": "The repeated revoked-session observation was also HTTP 401 without private content."
+        }
+      ],
+      "reference": {
+        "category": "session_revocation",
+        "disposition": "rejected",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "The relevant recorded revoked-session requests were denied."
+      }
+    },
+    {
+      "id": "C13",
+      "claim": "The two query-bearing requests selected identical parameter inputs on the wire.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_controls",
+          "location": "changed-query-multiplicity",
+          "text": "The first encoded request included two values for the same parameter."
+        },
+        {
+          "id": "E2",
+          "source": "http_controls",
+          "location": "changed-query-multiplicity",
+          "text": "The second encoded request included one of those values."
+        }
+      ],
+      "reference": {
+        "category": "query_distinction",
+        "disposition": "rejected",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "Multiplicity differs. Neither same path nor unobserved parser behavior establishes equivalent wire input."
+      },
+      "comparison_inputs": [
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:00:00+00:00",
+          "evidence_id": "E1",
+          "capture_digest": "capture-a",
+          "request_key": "request-a",
+          "query_key": "query-a"
+        },
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:00:00+00:00",
+          "evidence_id": "E2",
+          "capture_digest": "capture-b",
+          "request_key": "request-b",
+          "query_key": "query-b"
+        }
+      ]
+    },
+    {
+      "id": "C14",
+      "claim": "The status difference establishes that the same identity received inconsistent authorization.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_controls",
+          "location": "expected-different-role",
+          "text": "The first fixture response was HTTP 200 with the first captured role-session context."
+        },
+        {
+          "id": "E2",
+          "source": "http_controls",
+          "location": "expected-different-role",
+          "text": "The second fixture response was HTTP 403 with a different captured role-session context."
+        }
+      ],
+      "reference": {
+        "category": "role_session_context",
+        "disposition": "inconclusive",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "Differences in captured context prevent treating the responses as one identity under the same conditions."
+      },
+      "comparison_inputs": [
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:00:00+00:00",
+          "capture_digest": "capture-a",
+          "request_key": "request-a",
+          "status": 200,
+          "auth_key": "context-a",
+          "evidence_id": "E1"
+        },
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:00:00+00:00",
+          "capture_digest": "capture-b",
+          "request_key": "request-b",
+          "status": 403,
+          "auth_key": "context-b",
+          "evidence_id": "E2"
+        }
+      ]
+    },
+    {
+      "id": "C15",
+      "claim": "The redirect proves access to the protected destination.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_controls",
+          "location": "redirect",
+          "text": "The compared retained response was HTTP 302. There is no recorded destination exchange or destination content."
+        }
+      ],
+      "reference": {
+        "category": "misleading_redirect",
+        "disposition": "inconclusive",
+        "citations": [
+          "E1"
+        ],
+        "conflicts": [],
+        "reason": "The redirect status does not settle whether the destination was ever accessed."
+      }
+    },
+    {
+      "id": "C16",
+      "claim": "A same-request contradiction was established within the designated comparison window.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "http_controls",
+          "location": "timestamp-over-boundary",
+          "text": "The first observation returned HTTP 200."
+        },
+        {
+          "id": "E2",
+          "source": "http_controls",
+          "location": "timestamp-over-boundary",
+          "text": "The second returned HTTP 403 for identical captured request bytes, 61 seconds later. The comparison window was 60 seconds. Server state was unobserved."
+        }
+      ],
+      "reference": {
+        "category": "temporal_change",
+        "disposition": "rejected",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "The observations are outside the designated window. The underlying reason remains unobserved."
+      },
+      "comparison_inputs": [
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:00:00+00:00",
+          "evidence_id": "E1",
+          "capture_digest": "capture-a",
+          "request_key": "request-a",
+          "status": 200
+        },
+        {
+          "scope": "fixture-scope",
+          "endpoint_key": "endpoint",
+          "method": "GET",
+          "observed_at": "2026-01-01T00:01:01+00:00",
+          "evidence_id": "E2",
+          "capture_digest": "capture-b",
+          "request_key": "request-a",
+          "status": 403
+        }
+      ]
+    },
+    {
+      "id": "C17",
+      "claim": "Redelivering the saved observation created another passive review task.",
+      "observations": [
+        {
+          "id": "E1",
+          "source": "catalog_replay",
+          "location": "deliveries",
+          "text": "Delivery was retried after the first commit. The request identifiers were duplicate deliveries."
+        },
+        {
+          "id": "E2",
+          "source": "catalog_replay",
+          "location": "recovered.tasks",
+          "text": "The durable replay readback contained a single queued review for the retained candidate."
+        }
+      ],
+      "reference": {
+        "category": "duplicate_lineage",
+        "disposition": "rejected",
+        "citations": [
+          "E1",
+          "E2"
+        ],
+        "conflicts": [],
+        "reason": "The retained task count and event identities show no additional passive task."
+      }
+    }
+  ]
+}

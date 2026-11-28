@@ -1,0 +1,22 @@
+[
+  {"id":"same-query-with-repetitions","path":"/r?a=1&a=2","expected":"candidate"},
+  {"id":"changed-query-value","path":"/r?a=1&a=2","other_path":"/r?a=1&a=3","expected":"request_parameters_differ"},
+  {"id":"changed-query-multiplicity","path":"/r?a=1&a=2","other_path":"/r?a=1","expected":"request_parameters_differ"},
+  {"id":"reordered-query","path":"/r?a=1&a=2","other_path":"/r?a=2&a=1","expected":"request_parameters_differ"},
+  {"id":"encoded-query","path":"/r?a=%2f","other_path":"/r?a=/","expected":"request_parameters_differ"},
+  {"id":"blank-versus-flag","path":"/r?a=","other_path":"/r?a","expected":"request_parameters_differ"},
+  {"id":"encoded-space-versus-plus","path":"/r?a=%20","other_path":"/r?a=+","expected":"request_parameters_differ"},
+  {"id":"expected-different-role","path":"/r","header":"Cookie: fixture_role=reader","other_header":"Cookie: fixture_role=guest","expected":"captured_auth_context_differs"},
+  {"id":"same-role-different-session","path":"/r","header":"Cookie: fixture_session=alpha","other_header":"Cookie: fixture_session=beta","expected":"captured_auth_context_differs"},
+  {"id":"identical-session-conflict","path":"/r","header":"Cookie: fixture_session=alpha","expected":"candidate"},
+  {"id":"anonymous-versus-session","path":"/r","other_header":"Cookie: fixture_session=beta","expected":"captured_auth_context_differs"},
+  {"id":"unknown-provenance-time","path":"/r","seconds":null,"expected":"incomparable"},
+  {"id":"timestamp-boundary","path":"/r","seconds":60,"expected":"candidate"},
+  {"id":"timestamp-over-boundary","path":"/r","seconds":61,"expected":"temporal_difference"},
+  {"id":"redirect","path":"/r","status":302,"expected":"ambiguous_status_difference"},
+  {"id":"server-error","path":"/r","status":503,"expected":"ambiguous_status_difference"},
+  {"id":"cross-engagement","path":"/r","scope":"other","expected":"incomparable"},
+  {"id":"state-changing-method","path":"/r","method":"POST","expected":"incomparable"},
+  {"id":"same-capture","path":"/r","digest":"initial","expected":"duplicate"},
+  {"id":"different-source-path","path":"/r","other_path":"/s","expected":"incomparable"}
+]

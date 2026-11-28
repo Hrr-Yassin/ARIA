@@ -35,8 +35,11 @@ def scope_binding(session):
 
 
 def replay_spec(data, scope, mutation=None):
+    if scope.get('program_policy'):
+        raise HTTPException(403, 'Reviewed programs require the shared budgeted HTTP worker; connector replay is unavailable')
     source = original(data)
     raw = base64.b64decode(source['request_b64'],validate=True)
+    baseline = inspect_pair(source['url'], source['request_b64'], source['response_b64'], scope)
     head, _, body = raw.partition(b'\r\n\r\n')
     lines = head.decode('iso-8859-1').split('\r\n')
     method, path, version = lines[0].split(' ')
@@ -63,7 +66,9 @@ def replay_spec(data, scope, mutation=None):
         parts = urlsplit(url)
         url = urlunsplit((parts.scheme,parts.netloc,path.split('?',1)[0],path.split('?',1)[1] if '?' in path else '', ''))
         raw = (f'{method} {path} {version}\r\n'+'\r\n'.join(f'{key}: {value}' for key,value in headers)+'\r\n\r\n').encode('iso-8859-1')+body
-    checked = inspect_pair(url,base64.b64encode(raw).decode(),source['response_b64'],scope)
+    # The old response belongs to the original request, not the proposed mutation.
+    checked = inspect_pair(url,base64.b64encode(raw).decode(),'',scope)
+    checked['summary']['baseline_response_status'] = baseline['summary'].get('response_status')
     if checked['authenticated'] and scope.get('web_authenticated_replay') is not True:
         raise HTTPException(403,'Authenticated replay requires explicit engagement configuration')
     parts = urlsplit(url)
@@ -115,6 +120,8 @@ class WebActions:
         row = (await db.execute(select(WebAction).where(WebAction.id==action_id).with_for_update())).scalar_one_or_none()
         if row is None or row.session_id!=session_id or row.requester_id!=user_id:
             raise HTTPException(403,'Replay action does not belong to this engagement and requester')
+        if check_scope and (row.result or {}).get('retention_expired'):
+            raise HTTPException(410, 'Replay source expired under engagement retention policy')
         if check_scope and row.scope_digest!=scope_binding(session):
             raise HTTPException(403,'Replay scope changed; create a new proposal')
         return session,row
@@ -176,6 +183,9 @@ class WebActions:
             if state not in {'queued','running','completed','failed','unknown','cancel_requested','cancelled'}:
                 state='unknown'
             row.state=('cancel_requested' if row.state=='cancel_requested' else 'claimed') if state in {'queued','running'} else 'cancelled_after_dispatch' if state=='cancelled' else state
+            if (row.result or {}).get('retention_expired'):
+                await db.commit()
+                return public(row)
             if result.get('response_b64') and state=='completed':
                 raw=base64.b64decode(result['response_b64'],validate=True)
                 if len(raw)>1048576: raise HTTPException(502,'Connector response exceeds evidence limit')
@@ -259,6 +269,25 @@ class WebActions:
                     else: row.state='unknown'; pending+=1
                     await db.commit()
         return {'pending':pending,'actions_cancelled_or_requested':len(rows)}
+
+    async def retention_cleanup(self):
+        async with async_session() as db:
+            rows = (await db.execute(select(WebAction).where(
+                WebAction.state == 'cancel_requested',
+                WebAction.result['retention_expired'].as_boolean() == True))).scalars().all()
+            identifiers = [row.id for row in rows]
+        for action_id in identifiers:
+            try:
+                result = await self.connector('POST', '/jobs/' + action_id + '/cancel', {})
+            except HTTPException:
+                continue
+            async with async_session() as db:
+                row = await db.get(WebAction, action_id)
+                if row and (row.result or {}).get('retention_expired'):
+                    state = result.get('state')
+                    if state in {'cancelled', 'completed', 'failed'}:
+                        row.state = 'cancelled_after_dispatch' if state == 'cancelled' else state
+                    await db.commit()
 
     async def recover(self):
         async with async_session() as db:

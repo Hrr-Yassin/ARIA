@@ -180,6 +180,7 @@ class ExecutionTests(OfflineCase):
     async def test_autonomous_mislabeled_red_action_blocks(self):
         engine = AutonomousEngine()
         state = SessionRunState('engagement', 'owner', 'initial_access', '192.0.2.1', 'expert', max_steps=1)
+        engine._runs[state.session_id] = state
         engine._approvals['engagement'] = {}
         with patch('agents.autonomous_engine.execution_authorization', self.service), \
              patch.object(engine, '_check_goal_achieved', AsyncMock(return_value=(False, ''))), \
@@ -232,6 +233,8 @@ class ExecutionTests(OfflineCase):
         requests = []
         def handler(request):
             requests.append(request)
+            if request.method == 'GET':
+                return httpx.Response(200, json={'tools': ['nmap']})
             return httpx.Response(200, json={'stdout': 'mock output', 'stderr': '', 'exit_code': 0})
         def client_factory(**kwargs):
             kwargs.pop("transport", None)
@@ -243,7 +246,7 @@ class ExecutionTests(OfflineCase):
              patch('memory.execution_authorization.settings.KALI_AGENT_URL', 'http://worker.invalid'), \
              patch('memory.execution_authorization.httpx.AsyncClient', side_effect=client_factory):
             await self.service.execute('owner', 'engagement', 'nmap 192.0.2.1')
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0].headers['Authorization'], 'Bearer ' + settings.KALI_AGENT_TOKEN)
-        self.assertNotIn('token', json.loads(requests[0].content))
-        self.assertEqual(json.loads(requests[0].content)['session_id'], 'engagement')
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(request.headers['Authorization'] == 'Bearer ' + settings.KALI_AGENT_TOKEN for request in requests))
+        self.assertNotIn('token', json.loads(requests[1].content))
+        self.assertEqual(json.loads(requests[1].content)['session_id'], 'engagement')

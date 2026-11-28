@@ -3,13 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PentestAI v10 — Tactical Terminal</title>
+<title>ARIA — Research workspace</title>
+<script src="/static/scripts/theme.js"></script>
+<link rel="icon" type="image/svg+xml" href="/static/aria.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/styles/index.css">
+<link rel="stylesheet" href="/static/styles/aria-foundation.css">
+<link rel="stylesheet" href="/static/styles/aria-legacy.css">
+<link rel="stylesheet" href="/static/styles/aria-workspace.css">
 </head>
-<body>
+<body data-aria-page="workspace">
+<a class="aria-skip" href="#workspace-main">Skip to research workspace</a>
 
 <!-- ─────────── HEADER ─────────── -->
 <header class="app-header" id="app-header">
@@ -23,8 +29,8 @@
       </svg>
     </div>
     <div class="brand-text">
-      <div class="brand-name">PentestAI</div>
-      <div class="brand-tag">v10 · Tactical Terminal</div>
+      <div class="brand-name">ARIA</div>
+      <div class="brand-tag">Security research workspace</div>
     </div>
   </div>
 
@@ -45,7 +51,7 @@
 
   <div class="header-actions">
     <button id="auto-button" class="auto-btn" data-state="off"
-            aria-label="Toggle autonomous mode">
+            aria-label="Toggle autonomous mode" aria-describedby="auto-run-state">
       <span class="auto-glow"></span>
       <span class="auto-dot"></span>
       <svg class="auto-bolt" viewBox="0 0 24 24" width="18" height="18"
@@ -54,6 +60,22 @@
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
       </svg>
       <span class="auto-label" id="auto-label">Auto mode</span>
+    </button>
+    <a id="overview-link" class="overview-link" href="/dashboard"
+       aria-label="Operations overview" title="Operations overview">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+           stroke="currentColor" stroke-width="2" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1"/>
+        <rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/>
+        <rect x="14" y="14" width="7" height="7" rx="1"/>
+      </svg>
+      <span>Overview</span>
+    </a>
+    <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     </button>
     <button id="settings-button" class="icon-btn" aria-label="Settings">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
@@ -77,6 +99,7 @@
     <div class="approval-body">
       <div id="approval-title" class="approval-title">Approval needed</div>
       <div class="approval-detail" id="approval-detail"></div>
+      <div class="approval-expiry" id="approval-expiry"></div>
       <code class="approval-command" id="approval-command"></code>
     </div>
     <div class="approval-actions">
@@ -88,14 +111,16 @@
 </div>
 
 <!-- ─────────── MAIN 3-PANEL LAYOUT ─────────── -->
-<main class="app-main">
+<main class="app-main" id="workspace-main" tabindex="-1">
 
   <!-- ── LEFT SIDEBAR ── -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-block">
-      <h3 class="sidebar-h">Sessions</h3>
+      <div class="sidebar-head">
+        <h3 class="sidebar-h">Sessions</h3>
+        <button id="new-session-btn" class="btn btn-ghost" aria-label="New session" title="Create a new session">+ New</button>
+      </div>
       <div id="session-list" class="session-list"></div>
-      <button id="new-session-btn" class="btn btn-ghost full">+ New session</button>
     </div>
 
     <div class="sidebar-block">
@@ -113,16 +138,24 @@
   <section class="chat-panel" id="chat-panel">
     <div id="messages" class="messages" role="log" aria-live="polite"></div>
 
-    <!-- Auto-activity stream — shown only when auto mode is on -->
-    <div id="auto-log" class="auto-log hidden" aria-label="Autonomous activity log">
+    <section id="auto-log" class="auto-log hidden" aria-labelledby="auto-log-title">
       <div class="auto-log-header">
-        <span class="auto-log-title">
-          <span class="auto-log-pulse"></span> Autonomous activity
-        </span>
-        <span class="auto-log-counter" id="auto-log-counter">step 0 / 12</span>
+        <h2 class="auto-log-title" id="auto-log-title">AUTO run</h2>
+        <a class="auto-history-link" id="auto-history-link" href="/dashboard?view=operations" target="_top">Run history</a>
       </div>
-      <div class="auto-log-lines" id="auto-log-lines"></div>
-    </div>
+      <div class="auto-run-summary" role="status">
+        <div class="auto-run-heading">
+          <strong id="auto-run-state"></strong>
+          <span class="auto-log-counter" id="auto-log-counter"></span>
+        </div>
+        <p id="auto-run-reason" hidden></p>
+        <p id="auto-start-notice" hidden></p>
+      </div>
+      <details class="auto-run-activity" id="auto-run-activity" hidden>
+        <summary>Activity log</summary>
+        <div class="auto-log-lines" id="auto-log-lines"></div>
+      </details>
+    </section>
 
     <!-- Thinking indicator -->
     <div id="thinking-indicator" class="thinking-indicator hidden">
@@ -138,17 +171,21 @@
           <button id="input-target-clear" class="clear-x" aria-label="Clear target">×</button>
         </div>
         <textarea id="user-input" class="user-input"
-          placeholder="Ask ARIA anything or set a goal…" rows="1"></textarea>
+          aria-label="Message or autonomous objective"
+          placeholder="Ask ARIA, or draft an objective and click Auto mode…" rows="1"></textarea>
         <div class="input-actions">
           <select id="goal-select" class="input-select" aria-label="Attack goal">
             <option value="">Set goal</option>
             <option value="http_check">HTTP availability check</option>
             <option value="discovery">Discovery assessment</option>
-            <option value="initial_access">Initial access</option>
-            <option value="dump_creds">Dump credentials</option>
-            <option value="pivot">Pivot</option>
-            <option value="privilege_escalation">Privilege escalation</option>
-            <option value="full_compromise">Full compromise</option>
+            <option value="web_mapping">Web surface mapping</option>
+            <optgroup label="Not available: AUTO refuses these goals">
+              <option value="initial_access">Initial access</option>
+              <option value="dump_creds">Dump credentials</option>
+              <option value="pivot">Pivot</option>
+              <option value="privilege_escalation">Privilege escalation</option>
+              <option value="full_compromise">Full compromise</option>
+            </optgroup>
           </select>
           <select id="mode-select" class="input-select" aria-label="Attack mode">
             <option value="lab">Lab</option>
@@ -164,9 +201,6 @@
             </svg>
           </button>
         </div>
-      </div>
-      <div id="auto-running-indicator" class="auto-running-indicator hidden">
-        <span class="pulse-dot"></span> Autonomous cycle running…
       </div>
     </div>
   </section>
@@ -203,6 +237,158 @@
     <button id="settings-close" class="icon-btn" aria-label="Close settings">✕</button>
   </div>
   <div class="settings-body">
+    <section class="settings-section">
+      <h3>Execution capabilities</h3>
+      <p id="execution-capabilities" class="settings-note" role="status" aria-live="polite">Open settings to check worker availability.</p>
+      <p class="settings-note">Supported profiles: HTTP requests with curl and bounded Nmap TCP scans. Every action must pass engagement policy.</p>
+      <p class="settings-note">Tools mentioned by agents are proposals. Arbitrary shell commands, Nmap scripts, raw/UDP scans, post-access execution and Burp Scanner are unavailable in this release.</p>
+      <p class="settings-note">Live specialist expertise has not been established.</p>
+    </section>
+    <section class="settings-section" id="team-panel">
+      <h3>Team tasks and evidence</h3>
+      <p class="settings-note">Delegate analysis of saved evidence. Review every result. Tasks never run tools automatically.</p>
+      <button id="team-refresh" class="btn btn-ghost">Load saved team work</button>
+      <p id="team-status" role="status" aria-live="polite"></p>
+      <details><summary>Persistent research</summary>
+        <p class="settings-note">Hypotheses retain evidence, controls and investigation history. Confirmation requires independent reproduction and the existing human review.</p>
+        <div id="team-research"></div>
+      </details>
+      <details><summary>Create a task</summary>
+        <label>Specialist<select id="team-role"><option>web_intel</option><option>recon</option><option>scan</option><option>vuln</option><option>correlation</option><option>report</option></select></label>
+        <label>Security question / objective<textarea id="team-objective" rows="2"></textarea></label>
+        <label>Expected output<input id="team-expected" value="Evidence-linked observations and remaining uncertainty"></label>
+        <label>Completion criteria (one per line)<textarea id="team-criteria" rows="2">Every conclusion cites evidence or states uncertainty</textarea></label>
+        <label>Dependency task IDs (comma separated)<input id="team-dependencies"></label>
+        <label>Catalog evidence IDs (comma separated)<input id="team-evidence-inputs"></label>
+        <button id="team-create" class="btn btn-ghost">Save queued task</button>
+      </details>
+      <div id="team-tasks"></div>
+      <details><summary>Evidence catalog</summary>
+        <label>Source<select id="team-source-kind"><option value="worker">Worker receipt</option><option value="chat">Saved tool output or capture</option></select></label>
+        <label>Saved source ID<input id="team-source-id"></label>
+        <button id="team-catalog" class="btn btn-ghost">Catalog evidence</button>
+        <div id="team-evidence"></div>
+      </details>
+      <details><summary>Observations and hypotheses</summary>
+        <label>Kind<select id="team-knowledge-kind"><option>observation</option><option>hypothesis</option></select></label>
+        <label>Statement<textarea id="team-knowledge-text" rows="2"></textarea></label>
+        <label>Evidence IDs<input id="team-knowledge-refs"></label>
+        <label>Uncertainty / missing evidence<textarea id="team-uncertainty" rows="2"></textarea></label>
+        <label>Disposition<select id="team-disposition"><option>open</option><option>rejected</option><option>inconclusive</option></select></label>
+        <label>Contradicting observation IDs<input id="team-contradicts"></label>
+        <button id="team-save-knowledge" class="btn btn-ghost">Save statement</button>
+        <div id="team-knowledge"></div>
+      </details>
+      <details><summary>Coverage and gaps</summary>
+        <label>Coverage key<input id="team-coverage-key"></label>
+        <label>Security question<textarea id="team-question" rows="2"></textarea></label>
+        <label>Application feature<input id="team-feature"></label>
+        <label>Status<select id="team-coverage-state"><option>untested</option><option>tested</option><option>unresolved</option><option>blocked</option></select></label>
+        <label>Gap reason<textarea id="team-gap" rows="2"></textarea></label>
+        <label>Evidence IDs<input id="team-coverage-refs"></label>
+        <button id="team-save-coverage" class="btn btn-ghost">Save coverage</button>
+        <div id="team-coverage"></div>
+      </details>
+      <details id="model-budget"><summary>Shared model budget</summary>
+        <p class="settings-note">OpenRouter requires a verified tariff for the exact model before owner approval. Other providers use an owner-entered conservative rate. Missing provider cost remains unknown. Counters never reset when limits change.</p>
+        <label>Maximum provider calls<input id="team-model-calls" type="number" min="0" max="10000" value="100"></label>
+        <label>Maximum reserved tokens<input id="team-model-tokens" type="number" min="0" max="100000000" value="100000"></label>
+        <label>Maximum reserved cost (USD)<input id="team-model-cost" type="number" min="0" step="0.000001" value="0.50"></label>
+        <label>Provider<select id="team-model-provider"><option selected>openrouter</option><option>groq</option><option>gemini</option></select></label>
+        <label>Exact configured model name<input id="team-model-name" value="deepseek/deepseek-v4-flash"></label>
+        <label>Conservative combined rate (USD per million tokens)<input id="team-model-rate" type="number" min="0" step="0.000001"></label>
+        <button id="team-save-budget" class="btn btn-ghost">Approve spending limit</button>
+        <button id="team-refresh-tariff" class="btn btn-ghost">Verify OpenRouter key and refresh tariff</button>
+        <p id="team-effective-tariff" role="status"></p>
+        <p id="team-budget-approval" role="status"></p>
+        <pre id="team-model-usage"></pre>
+      </details>
+    </section>
+    <section class="settings-section" id="reports-panel">
+      <h3>Reviewed reports and outcomes</h3>
+      <p class="settings-note">Build a draft from verified findings. Inspect its complete redacted evidence, reproduce from the report, then sign the exact revision. Downloading never submits a report.</p>
+      <button id="reports-refresh" class="btn btn-ghost">Load findings and report drafts</button>
+      <p id="reports-status" role="status" aria-live="polite"></p>
+      <label>Report template<select id="reports-template"><option value="bug_bounty">Bug bounty (one verified finding)</option><option value="pentest">Pentest (findings, coverage and observations)</option></select></label>
+      <div id="reports-candidates"></div>
+      <label>Previous report ID (optional, for a new revision)<input id="reports-previous"></label>
+      <button id="reports-create" class="btn btn-ghost">Create immutable draft</button>
+      <div id="reports-drafts"></div>
+      <div id="reports-preview" class="report-preview"></div>
+      <div id="reports-actions" class="hidden">
+        <label><input id="reports-reviewed" type="checkbox"> I reviewed this exact report and all attachments</label>
+        <label><input id="reports-reproduced" type="checkbox"> I reproduced the finding from this report alone (or reviewed the no-finding report)</label>
+        <label><input id="reports-redacted" type="checkbox"> I checked credential redaction and the remaining evidence</label>
+        <label>Sign-off reason<textarea id="reports-reason" rows="2"></textarea></label>
+        <button id="reports-signoff" class="btn btn-primary">Sign reviewed report revision</button>
+      </div>
+      <div id="reports-signed-actions" class="hidden">
+        <button id="reports-export" class="btn btn-ghost">Download signed Markdown and evidence ZIP</button>
+        <details><summary>Record a platform outcome</summary>
+          <p class="settings-note">Record an action or response that actually happened outside ARIA.</p>
+          <label>Outcome<select id="reports-outcome-state"><option>submitted</option><option>triaged</option><option>duplicate</option><option>informative</option><option>rejected</option><option>accepted</option><option>resolved</option><option>paid</option></select></label>
+          <label>Platform reference<input id="reports-platform"></label>
+          <label>Note<textarea id="reports-outcome-note" rows="2"></textarea></label>
+          <label>Actual payment amount (paid outcomes only)<input id="reports-amount" type="number" min="0.01" step="0.01"></label>
+          <label>Payment currency (three letters, e.g. USD)<input id="reports-currency" maxlength="3"></label>
+          <button id="reports-outcome" class="btn btn-ghost">Save recorded outcome</button>
+        </details>
+        <label>Reported finding<select id="reports-finding"></select></label>
+        <details><summary>Record a reviewed retest from saved evidence</summary>
+          <p class="settings-note">Collect fresh evidence through the approved execution workflow first. This action only records your review and requires the report's scope to remain current.</p>
+          <label>Result<select id="reports-retest-result"><option>fixed</option><option>still_vulnerable</option><option>inconclusive</option></select></label>
+          <label>Fresh catalog evidence IDs<input id="reports-retest-refs"></label>
+          <label>Review rationale<textarea id="reports-retest-reason" rows="2"></textarea></label>
+          <button id="reports-retest" class="btn btn-ghost">Save reviewed retest result</button>
+        </details>
+        <details><summary>Draft a triage reply</summary>
+          <label>Topic<select id="reports-triage-topic"><option>reproduction</option><option>impact</option><option>scope</option><option>retest</option></select></label>
+          <button id="reports-triage" class="btn btn-ghost">Draft reply from saved evidence</button>
+          <pre id="reports-triage-preview"></pre>
+        </details>
+      </div>
+    </section>
+    <section class="settings-section" id="program-policy-panel">
+      <h3>Program discovery and policy</h3>
+      <p class="settings-note">Imports are research drafts. Only the engagement owner can activate reviewed HTTP observations. Unknown permission blocks testing.</p>
+      <button id="program-refresh" class="btn btn-ghost">Load policies and shortlist</button>
+      <p id="program-status" role="status" aria-live="polite"></p>
+      <div id="program-catalog"></div>
+      <details class="settings-details">
+        <summary>Import official program policy</summary>
+        <label>Program name<input id="program-name" maxlength="200"></label>
+        <label>Official HTTPS policy URL<input id="program-url" type="url" placeholder="https://example.com/security"></label>
+        <label>Program type<select id="program-type"><option value="unknown">Unknown</option><option value="paid_bounty">Paid bounty</option><option value="disclosure_only">Disclosure only</option></select></label>
+        <label>Policy text (manual fallback)<textarea id="program-text" rows="8" maxlength="200000"></textarea></label>
+        <div class="form-row"><button id="program-import-text" class="btn btn-ghost">Import text</button><button id="program-import-page" class="btn btn-ghost">Fetch public page</button></div>
+        <p class="settings-note">Page import uses public HTTPS only and does not follow redirects or sign in. Paste the policy if fetching fails.</p>
+      </details>
+      <details class="settings-details">
+        <summary>Review and activate current policy</summary>
+        <pre id="program-source" class="program-source"></pre>
+        <div id="program-rule-review"></div>
+        <p class="settings-note">Asset format: hostname | path | ports | schemes. One asset per line. *.example.com includes subdomains, but excludes example.com. Paths include their descendants.</p>
+        <label>Included assets<textarea id="program-assets" rows="3" placeholder="app.example.com | /api | 443 | https"></textarea></label>
+        <label>Excluded assets<textarea id="program-exclusions" rows="2"></textarea></label>
+        <label>Third-party exclusions<textarea id="program-third-party" rows="2"></textarea></label>
+        <label>Automation permission<select id="program-automation"><option value="unknown">Unknown</option><option value="prohibited">Prohibited</option><option value="allowed">Explicitly allowed</option></select></label>
+        <label>Total requests<input id="program-requests" type="number" min="1" max="1000" value="10"></label>
+        <label>Concurrent requests<input id="program-concurrency" type="number" min="1" max="5" value="1"></label>
+        <label>Minimum seconds between requests<input id="program-interval" type="number" min="1" max="86400" value="5"></label>
+        <label><input id="program-accounts" type="checkbox"> I meet the account requirements</label>
+        <label><input id="program-prerequisites" type="checkbox"> I meet the participation prerequisites</label>
+        <label><input id="program-permission" type="checkbox"> I reviewed the complete policy, including exclusions, and confirm permission for bounded GET/HEAD observations</label>
+        <label>Review note<textarea id="program-note" rows="2"></textarea></label>
+        <div class="form-row"><button id="program-review" class="btn btn-ghost">Save review</button><button id="program-reject" class="btn btn-ghost">Reject policy</button><button id="program-activate" class="btn btn-primary">Activate reviewed policy</button></div>
+        <p class="settings-note">Activation replaces this engagement's execution scope. Updating an activated policy suspends execution and cancels outstanding jobs. Request use never resets on revision. Throttling or overload stops further traffic.</p>
+      </details>
+      <details class="settings-details">
+        <summary>Assess program fit</summary>
+        <div id="program-fit-fields"></div>
+        <label>Assessment basis<textarea id="program-fit-basis" rows="2"></textarea></label>
+        <button id="program-fit-save" class="btn btn-ghost">Save fit assessment</button>
+      </details>
+    </section>
     <section class="settings-section">
       <h3>LLM providers</h3>
       <div id="llm-keys-list"></div>
@@ -259,6 +445,9 @@
   </div>
 </aside>
 
+<script src="/static/scripts/programs.js" defer></script>
+<script src="/static/scripts/team.js" defer></script>
+<script src="/static/scripts/reports.js" defer></script>
 <script src="/static/scripts/app.js" defer></script>
 </body>
 </html>

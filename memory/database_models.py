@@ -10,7 +10,7 @@ from sqlalchemy import (
     ForeignKey, Enum as SAEnum, Index, UniqueConstraint
 )
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import DeclarativeBase, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 import enum
 
 from config.settings import settings
@@ -81,7 +81,7 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    username = Column(String(50), unique=True, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
     password_hash = Column(String(256), nullable=False)
     role = Column(SAEnum(UserRole), nullable=False, default=UserRole.PENTESTER)
     skill_level = Column(SAEnum(SkillLevel), nullable=False, default=SkillLevel.INTERMEDIATE)
@@ -126,7 +126,7 @@ class UserAPIKey(Base):
 class PentestSession(Base):
     __tablename__ = "pentest_sessions"
 
-    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     name = Column(String(200), default="")
     target = Column(String(500), nullable=False)
@@ -146,7 +146,7 @@ class PentestSession(Base):
     autonomous_steps_taken = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    metadata_ = Column("metadata", JSON, default=dict)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSON, default=dict, nullable=True)
 
     user = relationship("User", back_populates="sessions")
     findings = relationship("Finding", back_populates="session", cascade="all, delete-orphan")
@@ -200,7 +200,7 @@ class ChatLog(Base):
     role = Column(String(20), nullable=False)
     content = Column(Text, default="")
     msg_type = Column(String(30), default="text")
-    data = Column(JSON, default=dict)
+    data: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     session = relationship("PentestSession", back_populates="chat_logs")
@@ -259,7 +259,7 @@ class DecisionLog(Base):
     human_involved = Column(Boolean, default=False)
     human_decision = Column(String(20), default="")   # approve|reject|modify|none
     observation = Column(Text, default="")
-    metadata_ = Column("metadata", JSON, default=dict)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSON, default=dict, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (
@@ -293,7 +293,10 @@ class Playbook(Base):
 
 # ── Database Engine ──────────────────────────────────────────────────────
 
-engine = create_async_engine(settings.DATABASE_URL, echo=False, pool_size=10, max_overflow=20)
+# Validate an idle connection before handing it to a new transaction after a
+# database restart. This never retries a statement or an uncertain transaction.
+engine = create_async_engine(settings.DATABASE_URL, echo=False, pool_size=10,
+                             max_overflow=20, pool_pre_ping=True)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
@@ -302,7 +305,7 @@ async def init_db():
     from sqlalchemy import text
     async with engine.connect() as conn:
         revision = await conn.scalar(text("SELECT version_num FROM alembic_version"))
-        if revision != "0003":
+        if revision != "0005":
             raise RuntimeError("Database revision unsupported; run python -m alembic upgrade head")
 
 
@@ -319,6 +322,59 @@ class AutonomousRun(Base):
     state = Column(String(30), nullable=False)
     snapshot = Column(JSON, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AutonomousCampaign(Base):
+    """Durable campaign schedule, supervisor lease and LLM budget ledger.
+
+    ``active_key`` equals the session identifier while the campaign is
+    non-terminal and is NULL afterwards.  The unique constraint therefore
+    enforces at most one active campaign per engagement across all processes.
+    """
+    __tablename__ = "autonomous_campaigns"
+    id = Column(String(36), primary_key=True)
+    session_id = Column(String(36), ForeignKey("pentest_sessions.id", ondelete="CASCADE"), nullable=False)
+    owner_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    state = Column(String(30), nullable=False)
+    active_key = Column(String(36), nullable=True)
+    goal = Column(String(50), nullable=False)
+    target = Column(String(500), nullable=False)
+    skill_level = Column(String(20), nullable=False)
+    objective = Column(Text, nullable=False, default="")
+    max_steps = Column(Integer, nullable=False)
+    auto_risk_threshold = Column(String(20), nullable=False)
+    scope_digest = Column(String(64), nullable=False)
+    auth_revision = Column(Integer, nullable=False, default=0)
+    worker_epoch = Column(Integer, nullable=False, default=0)
+    schedule = Column(JSON, nullable=False)
+    budget = Column(JSON, nullable=False)
+    usage: Mapped[dict] = mapped_column(JSON, nullable=False)
+    retry = Column(JSON, nullable=False)
+    # Bounded operational event ring (SPEC-14).  Kept separate from the
+    # immutable DecisionLog audit trail and never used for authorization.
+    operations = Column(JSON, nullable=False, default=dict)
+    run_id = Column(String(36), nullable=True)
+    has_started = Column(Boolean, nullable=False, default=False)
+    auto_resume = Column(Boolean, nullable=False, default=False)
+    lease_holder = Column(String(64), nullable=True)
+    lease_expires_at = Column(DateTime, nullable=True)
+    last_heartbeat_at = Column(DateTime, nullable=True)
+    next_action_at = Column(DateTime, nullable=True)
+    pause_reason = Column(String(200), nullable=False, default="")
+    reason_code = Column(String(100), nullable=False, default="")
+    reason = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_autonomous_campaigns_session_id", "session_id"),
+        Index("ix_autonomous_campaigns_owner_id", "owner_id"),
+        Index("ix_autonomous_campaigns_state", "state"),
+        Index("ix_autonomous_campaigns_next_action_at", "next_action_at"),
+        UniqueConstraint("active_key", name="uq_autonomous_campaigns_active_key"),
+    )
 
 
 class WebAction(Base):
