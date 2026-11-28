@@ -17,6 +17,7 @@ const viewReads: Record<View, SourceKey[]> = {
   analytics: ['budget', 'operations', 'team', 'campaign'], infrastructure: ['health', 'ready', 'capabilities', 'toolRegistry', 'toolRestrictions', 'providers', 'operations'],
   settings: ['budget', 'profile']
 }
+export const shellReads: SourceKey[] = ['campaign', 'policy', 'budget', 'team', 'readiness']
 const freshFor = 20000
 const maxEvents = 1000
 const maxForwardPages = 4
@@ -254,7 +255,8 @@ export class MissionStore {
     if (this.activeRefresh && !force && !this.sid) return this.activeRefresh
     this.syncing = true
     this.onChange()
-    const keys = viewReads[this.view]
+    // The status strip reads these on every session view so state stays visible everywhere.
+    const keys = [...new Set<SourceKey>([...viewReads[this.view], ...(this.sid ? shellReads : [])])]
     const operation = (async () => {
       if (force && !this.sid) { await this.load('sessions', true); this.selectFromList() }
       const selection = this.signal

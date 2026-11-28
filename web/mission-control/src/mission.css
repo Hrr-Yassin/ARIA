@@ -540,3 +540,23 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .guide-steps li[data-state="unknown"] { border-style: dashed; }
 .guide-steps .text-button { justify-self: start; font-size: 12px; }
 @media (max-width: 640px) { .guide-next { flex-wrap: wrap; } }
+
+/* Grouped navigation and the always-visible engagement status strip. */
+.nav-group { display: grid; gap: 3px; margin-bottom: 10px; }
+.nav-group-title { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none;
+  padding: 4px 10px; color: var(--dim); font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; border-radius: 6px; }
+.nav-group-title::-webkit-details-marker { display: none; }
+.nav-group-title::after { content: '▾'; margin-left: 6px; }
+.nav-group:not([open]) > .nav-group-title::after { content: '▸'; }
+.nav-group-title small { margin-left: auto; color: var(--dim); font-size: 10px; }
+.nav-group-title:hover { color: var(--ink); background: var(--panel-2); }
+.status-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.status-strip:empty { display: none; }
+.status-chip { display: flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-soft); background: var(--panel); color: var(--ink); font-size: 12px; }
+.status-chip small { color: var(--muted); font-weight: 600; }
+.status-chip:hover, .status-chip:focus-visible { border-color: var(--accent); }
+@media (max-width: 760px) {
+  .nav-group { display: contents; }
+  .nav-group-title { display: none; }
+}

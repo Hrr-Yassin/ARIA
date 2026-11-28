@@ -2,13 +2,14 @@ import './mission.css'
 import { request, signIn, text } from './api'
 import { badge, button, el, empty, icon, link } from './dom'
 import { labels, overview, type Detail, type Go, type Lazy } from './panels'
-import { MissionStore, views, type View } from './store'
+import { MissionStore, type View } from './store'
 import { agents, analytics, defaultFilters, events, infrastructure, investigation, operations, sessions, settings } from './views'
 import { knowledgeView } from './knowledge-view'
 import { workspace, syncWorkspace } from './workspace'
 import { profilePanel } from './profiles'
 import { control } from './control'
 import { engagementPath } from './guide'
+import { statusStrip } from './status-strip'
 
 const root = document.querySelector<HTMLElement>('#app')!
 const content = el('main', 'content')
@@ -75,17 +76,35 @@ const go: Go = view => {
   requestAnimationFrame(() => { window.scrollTo(0, 0); title.focus({ preventScroll: true }) })
 }
 const links = new Map<View, HTMLAnchorElement>()
-for (const view of views) {
-  const anchor = link(view === 'overview' ? 'Overview' : labels[view], store.href(view), 'nav-link')
-  anchor.prepend(icon(view))
-  anchor.addEventListener('click', event => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-    event.preventDefault()
-    go(view)
-  })
-  links.set(view, anchor)
-  nav.append(anchor)
+// Four task-shaped groups instead of one flat list. Simple mode folds the trace and system groups;
+// they open automatically when the current view lives inside them.
+const navGroups: { name: string; views: View[]; simple: boolean }[] = [
+  { name: 'Run', views: ['overview', 'control', 'workspace', 'sessions'], simple: true },
+  { name: 'Review', views: ['investigation', 'traffic', 'asset-graph'], simple: true },
+  { name: 'Trace', views: ['agents', 'tasks', 'communication', 'events', 'exploration-graph'], simple: false },
+  { name: 'System', views: ['operations', 'analytics', 'infrastructure', 'settings'], simple: false }
+]
+const groupNodes: { group: typeof navGroups[number]; node: HTMLDetailsElement }[] = []
+for (const group of navGroups) {
+  const node = el('details', 'nav-group')
+  node.open = true
+  node.append(el('summary', 'nav-group-title', group.name, el('small', '', String(group.views.length))))
+  for (const view of group.views) {
+    const anchor = link(view === 'overview' ? 'Overview' : labels[view], store.href(view), 'nav-link')
+    anchor.prepend(icon(view))
+    anchor.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      go(view)
+    })
+    links.set(view, anchor)
+    node.append(anchor)
+  }
+  groupNodes.push({ group, node })
+  nav.append(node)
 }
+let previousNavMode = ''
+const strip = el('div', 'status-strip-slot')
 const brand = link('', '/dashboard', 'brand')
 brand.setAttribute('aria-label', 'ARIA Mission Control home')
 brand.append(el('span', 'brand-mark', icon('shield')), el('span', '', el('strong', '', 'ARIA'),
@@ -105,7 +124,7 @@ const sidebar = el('aside', 'sidebar', brand, nav, el('div', 'sidebar-bottom', w
   el('div', 'operator', avatar, el('div', '', operatorName, el('small', '', 'Signed-in operator'))), logout))
 const topbar = el('header', 'topbar', el('div', 'topbar-context', el('label', 'session-control',
   el('span', '', 'Session'), sessionPicker)), el('div', 'topbar-actions', connection, mode))
-content.append(el('div', 'page-head', el('div', '', title, subtitle), refresh), appNotice, contents)
+content.append(strip, el('div', 'page-head', el('div', '', title, subtitle), refresh), appNotice, contents)
 root.append(el('div', 'shell', sidebar, el('div', 'main-shell', topbar, content)), inspector)
 sessionPicker.addEventListener('change', () => { if (sessionPicker.value) store.navigate(store.view, sessionPicker.value) })
 
@@ -223,6 +242,16 @@ function render() {
     else anchor.removeAttribute('aria-current')
   }
   workLink.href = store.href('workspace')
+  const navMode = p.mode + ':' + current
+  if (navMode !== previousNavMode) {
+    for (const { group, node } of groupNodes) {
+      if (group.views.includes(current) || p.mode === 'advanced' || group.simple) node.open = true
+      else if (!previousNavMode.startsWith('simple')) node.open = false
+    }
+    previousNavMode = navMode
+  }
+  const nextStrip = statusStrip(store, go)
+  if (nextStrip.outerHTML !== strip.firstElementChild?.outerHTML) strip.replaceChildren(nextStrip)
   document.body.dataset.missionReady = String(!store.syncing && readiness !== 'loading')
   // Keep the loaded document and unsent draft through shell refreshes, theme
   // updates and mode changes. Session and view changes dispose it normally.
