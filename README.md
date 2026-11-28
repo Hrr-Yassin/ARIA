@@ -2,11 +2,68 @@
 
 **A research prototype for human-reviewed security assessments that links engagement scope, evidence, and report sign-off in one workspace.**
 
-[Verified results](#verified-results) · [How it works](#how-it-works) · [Run locally](#run-aria-locally)
+[Mission Control tour](#mission-control-tour) · [Verified results](#verified-results) · [How it works](#how-it-works) · [Run locally](#run-aria-locally)
 
-[![Mission Control Exploration Graph connecting sample tasks, events, evidence, and a candidate finding](assets/portfolio/mission-control-exploration.png)](assets/portfolio/mission-control-exploration.png)
+[![Mission Control Agents view: the coordinator linked to six specialist roles, ring segments showing each role's tasks by state, dependency handoffs between roles, and a legend](assets/portfolio/screenshots/agents.png)](assets/portfolio/screenshots/agents.png)
 
-*Mission Control 2.0 development preview, captured in Chromium with sample records. The default branch serves the original browser workspace.*
+*Mission Control › Agents. Every node, ring segment and handoff is derived from the registered roster and the recorded team ledger of a local lab engagement. Captured in Chromium on 28 November 2026.*
+
+## Mission Control tour
+
+Mission Control is ARIA's browser interface for running and reviewing an engagement. These captures come from a local lab deployment and show its recorded state as stored: 28 specialist tasks, 4 catalogued evidence records, and model calls the provider rate-limited. Dark theme shown; a light theme is one click away.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/overview.png"><img src="assets/portfolio/screenshots/overview.png" alt="Overview: the current mission, its scope and campaign state, a five-step engagement path with the next available action, and work awaiting review"></a>
+      <br><b>Overview</b> · the current mission, the engagement path, and the next available action.
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/control-center.png"><img src="assets/portfolio/screenshots/control-center.png" alt="Control Center: campaign lifecycle controls, resource rings for model calls, tokens, cost and worker slots, task progress, and the effective policy tiles"></a>
+      <br><b>Control Center</b> · campaign controls, budget and worker resources, and the policy the backend enforces.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/communication.png"><img src="assets/portfolio/screenshots/communication.png" alt="Communication: a handoff map between agent roles and a list of recorded assignments, dependency handoffs and shared evidence"></a>
+      <br><b>Communication</b> · how agents hand work to each other, from relations stored in the ledger.
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/tasks.png"><img src="assets/portfolio/screenshots/tasks.png" alt="Tasks: a progress bar of 28 tasks by state above a table of tasks with agent, state, attempts and creation time"></a>
+      <br><b>Tasks</b> · every specialist task with its state, attempts, and overall progress.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/events.png"><img src="assets/portfolio/screenshots/events.png" alt="Events: source availability badges, a bar strip of retained records over time stacked by source, and the event timeline"></a>
+      <br><b>Events</b> · retained records over time by source; select a bar to narrow the timeline.
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/analytics.png"><img src="assets/portfolio/screenshots/analytics.png" alt="Analytics: tiles for model calls, reserved tokens, reserved cost, failed attempts and median response time above the engagement limits"></a>
+      <br><b>Analytics</b> · model calls, tokens and cost against the engagement's limits, failures, and response time.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/operations.png"><img src="assets/portfolio/screenshots/operations.png" alt="Operations: execution state and containment, and an AUTO run history in which unsupported goals and denied model budgets appear as blocked"></a>
+      <br><b>Operations</b> · execution state, containment, and the AUTO runs the safety controls refused.
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/infrastructure.png"><img src="assets/portfolio/screenshots/infrastructure.png" alt="Infrastructure: health of FastAPI, PostgreSQL, Redis and the Kali worker, worker capabilities, and typed worker tool profiles"></a>
+      <br><b>Infrastructure</b> · service health and the capabilities the isolated worker advertises.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/sessions.png"><img src="assets/portfolio/screenshots/sessions.png" alt="Sessions: a searchable index of engagements with status and date filters"></a>
+      <br><b>Sessions</b> · find, filter and open engagements.
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/portfolio/screenshots/research-workspace.png"><img src="assets/portfolio/screenshots/research-workspace.png" alt="Research workspace: the session list, the conversation with ARIA, the objective composer with goal and mode selectors, and evidence tabs"></a>
+      <br><b>Research workspace</b> · chat, proposal review and evidence tabs, in the same visual system.
+    </td>
+  </tr>
+</table>
 
 ## Verified results
 
@@ -60,7 +117,16 @@ python -c 'import secrets; print("SECRET_KEY=" + secrets.token_hex(32)); print("
 python -c 'from cryptography.fernet import Fernet; print("FERNET_KEY=" + Fernet.generate_key().decode())'
 ```
 
-### 3. Start
+### 3. Build Mission Control
+
+Mission Control is a Vite bundle served from `web/static/mission`, which is not committed. Build it with Node 20.19 or later (22.12 or later on Node 22), and rebuild after changing `web/mission-control`. Without the bundle, `/dashboard` serves the earlier operations page.
+
+```bash
+npm --prefix web/mission-control ci --ignore-scripts
+npm --prefix web/mission-control run build
+```
+
+### 4. Start
 
 ```bash
 python -m alembic upgrade head
@@ -68,7 +134,7 @@ python -m api.bootstrap_admin
 python -m uvicorn api.main:app --host 127.0.0.1 --port 7000 --workers 1
 ```
 
-Open [ARIA at 127.0.0.1:7000](http://127.0.0.1:7000/login) and sign in with the administrator you created. Use one API process because some live state is process-local. Back up and verify existing databases before migrating them.
+Open [Mission Control](http://127.0.0.1:7000/login?next=mission) or the [research workspace](http://127.0.0.1:7000/login) and sign in with the administrator you created. Use one API process because some live state is process-local. Back up and verify existing databases before migrating them.
 
 ## Development
 
