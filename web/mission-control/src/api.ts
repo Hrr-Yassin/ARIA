@@ -1,20 +1,12 @@
-export type Json = Record<string, unknown>
+import { number, object, records, rows, strings, text, type Json } from './values'
+export { number, object, records, rows, strings, text }
+export type { Json }
 export type SourceKey = 'sessions' | 'profile' | 'session' | 'run' | 'campaign' | 'campaignHistory' | 'budget' |
   'capabilities' | 'roster' | 'team' | 'operations' | 'research' | 'verification' | 'findings' |
   'hosts' | 'appMap' | 'reports' | 'health' | 'ready' | 'providers' | 'toolRegistry' | 'toolRestrictions' | 'traffic' |
   'policy' | 'readiness' | 'quotes' | 'program'
 export type DataState = 'loading' | 'available' | 'not_started' | 'stale' | 'unavailable' | 'denied'
 export type Slot = { state: DataState; value: Json | null; at?: number; issue?: string }
-
-export const object = (value: unknown): Json | null =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : null
-export const text = (value: unknown, fallback = ''): string =>
-  typeof value === 'string' && value.trim() ? value : fallback
-export const number = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
-export const rows = (value: unknown): Json[] => Array.isArray(value) ? value.filter(item => object(item)) : []
-export const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
-export const records = (value: unknown): Json[] => object(value) ? rows(Object.values(value as Json)) : rows(value)
 
 type Valid = (record: Json) => boolean
 const list = (name: string): Valid => record => Array.isArray(record[name]) && (record[name] as unknown[]).every(item => object(item))

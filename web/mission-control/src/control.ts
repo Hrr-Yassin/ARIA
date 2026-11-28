@@ -9,6 +9,7 @@ import {
 } from './contracts'
 import { budgetSummary, type Detail, type Go } from './panels'
 import type { MissionStore } from './store'
+import { progressSummary } from './workload'
 
 type Reason = { code: string; source: string; message: string; remedy: string }
 const reasonsOf = (value: unknown): Reason[] => rows(value).map(item => ({
@@ -138,7 +139,6 @@ function resourceCard(store: MissionStore) {
   const policy = store.value('policy')
   const jobs = object(policy?.worker_jobs)
   const byState = (states: string[]) => tasks.filter(task => states.includes(text(task.state))).length
-  const finished = byState(['completed', 'analyzed']), total = tasks.length
   const queue = byState(['queued']), running = byState(['running']), review = byState(['awaiting_review']), blocked = byState(['blocked'])
   const health = store.value('campaign')
   const progress = object(health?.progress)
@@ -148,10 +148,10 @@ function resourceCard(store: MissionStore) {
       ring('Reserved tokens', number(usage?.reserved_tokens), number(limits?.max_tokens), count(usage?.reserved_tokens) + ' of ' + count(limits?.max_tokens)),
       ring('Reserved cost', number(usage?.reserved_cost_microusd), number(limits?.max_cost_microusd),
         money(usage?.reserved_cost_microusd) + ' of ' + money(limits?.max_cost_microusd)),
-      ring('Worker slots', number(jobs?.active), number(jobs?.max_active), count(jobs?.active) + ' active of ' + count(jobs?.max_active)),
-      ring('Task progress', finished, total || null, total ? finished + ' of ' + total + ' finished' : 'No tasks recorded')),
-    el('div', 'queue-strip', ...[['Queued', queue, 'queued'], ['Running', running, 'running'], ['Awaiting review', review, 'awaiting_review'],
-      ['Blocked', blocked, 'blocked']].map(([label, value, state]) => el('div', 'queue-cell', badge(state, String(label)), el('strong', '', String(value))))),
+      ring('Worker slots', number(jobs?.active), number(jobs?.max_active), count(jobs?.active) + ' active of ' + count(jobs?.max_active))),
+    tasks.length ? progressSummary(tasks) : el('div', 'queue-strip', ...[['Queued', queue, 'queued'], ['Running', running, 'running'],
+      ['Awaiting review', review, 'awaiting_review'], ['Blocked', blocked, 'blocked']].map(([label, value, state]) =>
+        el('div', 'queue-cell', badge(state, String(label)), el('strong', '', String(value))))),
     fields([['Campaign steps', number(progress?.steps_taken) !== null ? count(progress?.steps_taken) + ' / ' + count(progress?.max_steps) : 'No campaign recorded'],
       ['Model calls this campaign', count(progress?.model_calls, 'Not recorded')],
       ['Remaining budget', budget ? money(object(object(budget.admission)?.remaining)?.cost_microusd) + ' · ' +

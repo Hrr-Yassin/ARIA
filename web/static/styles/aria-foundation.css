@@ -1,28 +1,32 @@
 /* ARIA foundation v1. Shared tokens and opt-in primitives. No operational state. */
 :root {
+  /* Same neutral palette as Mission Control (web/mission-control/src/mission.css). */
   color-scheme: dark;
-  --aria-bg: #090d14;
-  --aria-surface: #101722;
-  --aria-raised: #172130;
-  --aria-hover: #1e2b3e;
-  --aria-border: #29374b;
-  --aria-border-strong: #607697;
-  --aria-text: #edf2fa;
-  --aria-secondary: #b6c3d6;
-  --aria-muted: #8d9fb8;
-  --aria-primary: #a2bbff;
-  --aria-primary-fill: #a2bbff;
-  --aria-on-primary: #0a142a;
-  --aria-primary-soft: #1b2c4c;
-  --aria-telemetry: #77d5e4;
-  --aria-success: #83d8af;
-  --aria-success-soft: #152f29;
-  --aria-warning: #f2c078;
-  --aria-warning-soft: #342a1b;
-  --aria-danger: #ff9b9f;
-  --aria-danger-soft: #361f2a;
-  --aria-unknown: #b1bdd0;
-  --aria-font-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --aria-bg: #0a0b0d;
+  --aria-surface: #121316;
+  --aria-raised: #18191d;
+  --aria-hover: #1f2024;
+  --aria-border: #2a2b30;
+  --aria-border-strong: #3a3b42;
+  --aria-text: #ededef;
+  --aria-secondary: #b4b4bc;
+  --aria-muted: #8a8a94;
+  --aria-primary: #a59bff;
+  --aria-primary-fill: #6d5fe0;
+  --aria-primary-hover: #7b6eea;
+  --aria-on-primary: #ffffff;
+  --aria-on-success: #08130d;
+  --aria-primary-soft: #221f3d;
+  --aria-telemetry: #6ea8fe;
+  --aria-telemetry-soft: #14213a;
+  --aria-success: #4cc38a;
+  --aria-success-soft: #13291f;
+  --aria-warning: #f0b45a;
+  --aria-warning-soft: #2e2414;
+  --aria-danger: #f2777f;
+  --aria-danger-soft: #331a1d;
+  --aria-unknown: #a1a1aa;
+  --aria-font-ui: Inter, "IBM Plex Sans", system-ui, sans-serif;
   --aria-font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
   --aria-space-1: 4px;
   --aria-space-2: 8px;
@@ -33,11 +37,39 @@
   --aria-space-7: 48px;
   --aria-radius-sm: 6px;
   --aria-radius-md: 10px;
-  --aria-radius-lg: 16px;
+  --aria-radius-lg: 12px;
   --aria-shadow: 0 16px 48px #00000038;
   --aria-duration: 150ms;
   --aria-ease: cubic-bezier(.2, .7, .2, 1);
   --aria-row-padding: 14px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --aria-bg: #fafafa;
+  --aria-surface: #ffffff;
+  --aria-raised: #f2f2f4;
+  --aria-hover: #ebebee;
+  --aria-border: #e1e1e5;
+  --aria-border-strong: #c9c9d0;
+  --aria-text: #18181b;
+  --aria-secondary: #3f3f46;
+  --aria-muted: #63636d;
+  --aria-primary: #5b4bd6;
+  --aria-primary-fill: #5b4bd6;
+  --aria-primary-hover: #4c3dc4;
+  --aria-on-primary: #ffffff;
+  --aria-on-success: #ffffff;
+  --aria-primary-soft: #ecebfb;
+  --aria-telemetry: #1f5fc4;
+  --aria-telemetry-soft: #e7effb;
+  --aria-success: #0f7a4d;
+  --aria-success-soft: #e5f4ec;
+  --aria-warning: #8f5304;
+  --aria-warning-soft: #fbf1e1;
+  --aria-danger: #c0283c;
+  --aria-danger-soft: #fbe9eb;
+  --aria-unknown: #52525b;
+  --aria-shadow: 0 12px 32px #18181b1f;
 }
 html { accent-color: var(--aria-primary); }
 body[data-aria-page] { font-family: var(--aria-font-ui); }
@@ -85,7 +117,7 @@ body[data-aria-page] [hidden] { display: none !important; }
 }
 .aria-button:hover { background: var(--aria-hover); border-color: var(--aria-primary); }
 .aria-button-primary { background: var(--aria-primary-fill); color: var(--aria-on-primary); border-color: transparent; }
-.aria-button-primary:hover { background: #bed0ff; }
+.aria-button-primary:hover { background: var(--aria-primary-hover); }
 .aria-button:disabled { color: var(--aria-muted); background: var(--aria-surface); border-color: var(--aria-border); cursor: not-allowed; }
 .aria-field { display: grid; gap: 8px; font-size: 14px; min-width: 0; }
 .aria-field label { font-weight: 500; }
@@ -103,7 +135,7 @@ body[data-aria-page] [hidden] { display: none !important; }
   font: 500 12px/1.4 var(--aria-font-ui); color: var(--aria-unknown);
 }
 .aria-badge::before { content: ""; width: 5px; height: 5px; flex: 0 0 5px; background: currentColor; border-radius: 50%; }
-.aria-badge[data-tone="info"] { color: var(--aria-telemetry); background: #142c36; }
+.aria-badge[data-tone="info"] { color: var(--aria-telemetry); background: var(--aria-telemetry-soft); }
 .aria-badge[data-tone="success"] { color: var(--aria-success); background: var(--aria-success-soft); }
 .aria-badge[data-tone="warning"] { color: var(--aria-warning); background: var(--aria-warning-soft); }
 .aria-badge[data-tone="danger"] { color: var(--aria-danger); background: var(--aria-danger-soft); }

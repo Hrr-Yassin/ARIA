@@ -4,65 +4,9 @@
 // Motion encodes state: a pulsing halo marks a role with a running task, a flowing edge marks a
 // handoff whose consuming task is running. Motion follows the operator preference and the OS setting.
 import { select } from 'd3'
-import { type Json, rows, strings, text } from './api'
-import { agentRoles, roleLabels } from './contracts'
-
-export type RoleSummary = {
-  role: string; label: string; registered: boolean; state: string
-  counts: Record<string, number>; tasks: Json[]
-}
-export type Link = { source: string; target: string; kind: 'assignment' | 'dependency' | 'evidence'; count: number; active: boolean }
-export type Topology = { roles: RoleSummary[]; links: Link[] }
-
-const precedence = ['running', 'awaiting_review', 'queued', 'blocked', 'failed', 'completed', 'analyzed', 'cancelled']
-
-/** Pure derivation from ledger records, kept separate so it can be checked without a DOM. */
-export function deriveTopology(tasks: Json[], roster: Json[]): Topology {
-  const registered = new Set(rows(roster).filter(agent => text(agent.registration) !== 'unavailable').map(agent => text(agent.role)))
-  const byRole = new Map<string, Json[]>()
-  for (const task of tasks) {
-    const role = text(task.owner_role)
-    if (!role) continue
-    byRole.set(role, [...(byRole.get(role) ?? []), task])
-  }
-  // Circle order follows the work pipeline so the usual handoffs join neighbouring roles.
-  const pipeline = ['recon', 'scan', 'vuln', 'correlation', 'report', 'web_intel']
-  const known = [...pipeline.filter(role => (agentRoles as readonly string[]).includes(role)),
-    ...agentRoles.filter(role => !pipeline.includes(role))]
-  const roleNames = [...known, ...[...byRole.keys()].filter(role => !known.includes(role))]
-  const roles: RoleSummary[] = roleNames.map(role => {
-    const owned = byRole.get(role) ?? []
-    const counts: Record<string, number> = {}
-    for (const task of owned) counts[text(task.state, 'unknown')] = (counts[text(task.state, 'unknown')] ?? 0) + 1
-    const state = precedence.find(name => counts[name]) ?? (owned.length ? 'recorded' : 'idle')
-    return { role, label: roleLabels[role] ?? role, registered: registered.has(role) || owned.length > 0, state, counts, tasks: owned }
-  })
-  const taskRole = new Map(tasks.map(task => [text(task.id), text(task.owner_role)]))
-  const links = new Map<string, Link>()
-  const add = (source: string, target: string, kind: Link['kind'], active: boolean) => {
-    if (!source || !target || source === target) return
-    const key = kind === 'evidence' ? [kind, ...[source, target].sort()].join(':') : [kind, source, target].join(':')
-    const link = links.get(key) ?? { source, target, kind, count: 0, active: false }
-    link.count += 1
-    link.active ||= active
-    links.set(key, link)
-  }
-  for (const task of tasks) {
-    const role = text(task.owner_role)
-    const running = text(task.state) === 'running'
-    add('coordinator', role, 'assignment', running)
-    for (const dependency of strings(task.dependencies)) add(taskRole.get(dependency) ?? '', role, 'dependency', running)
-  }
-  const citing = new Map<string, Set<string>>()
-  for (const task of tasks) for (const evidence of strings(task.evidence_inputs)) {
-    citing.set(evidence, new Set([...(citing.get(evidence) ?? []), text(task.owner_role)]))
-  }
-  for (const roleSet of citing.values()) {
-    const list = [...roleSet].filter(Boolean)
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) add(list[i], list[j], 'evidence', false)
-  }
-  return { roles, links: [...links.values()] }
-}
+import { type Json } from './api'
+import { precedence, type Topology } from './roles'
+export { deriveTopology } from './roles'
 
 export function mountTopology(root: HTMLElement, topology: Topology, options: { motion: boolean; inspect: (role: string) => void }) {
   const width = 720, height = 430, cx = width / 2, cy = height / 2 + 6, radius = 168
@@ -89,7 +33,7 @@ export function mountTopology(root: HTMLElement, topology: Topology, options: { 
     .attr('aria-label', 'Agent topology: coordinator, specialist roles and recorded handoffs')
   const markerId = 'topology-arrow-' + crypto.randomUUID()
   svg.append('defs').append('marker').attr('id', markerId).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
-    .attr('markerWidth', 7).attr('markerHeight', 7).attr('orient', 'auto')
+    .attr('markerUnits', 'userSpaceOnUse').attr('markerWidth', 9).attr('markerHeight', 9).attr('orient', 'auto')
     .append('path').attr('d', 'M0,0 L10,5 L0,10 Z').attr('class', 'topology-arrowhead')
   const drawn = topology.links.filter(link => position.has(link.source) && position.has(link.target))
   const edge = svg.append('g').attr('class', 'topology-links').selectAll('path').data(drawn).join('path')
@@ -147,12 +91,22 @@ export function mountTopology(root: HTMLElement, topology: Topology, options: { 
     })
   group.append('text').attr('class', 'topology-count').attr('dy', '0.35em')
     .text(node => node.role === 'coordinator' ? String(topology.roles.reduce((sum, role) => sum + role.tasks.length, 0)) : String(node.tasks.length))
-  group.append('text').attr('class', 'topology-label').attr('dy', node => node.role === 'coordinator' ? 54 : 48).text(node => node.label)
-  group.append('text').attr('class', 'topology-state').attr('dy', node => node.role === 'coordinator' ? 68 : 62)
+  const above = (node: typeof nodes[number]) => node.role !== 'coordinator' && position.get(node.role)!.y < cy - 20
+  group.append('text').attr('class', 'topology-label')
+    .attr('dy', node => node.role === 'coordinator' ? 54 : above(node) ? -56 : 48).text(node => node.label)
+  group.append('text').attr('class', 'topology-state').attr('dy', node => node.role === 'coordinator' ? 68 : above(node) ? -42 : 62)
     .text(node => node.role === 'coordinator' ? 'tasks in ledger' : node.state === 'idle' ? 'idle' :
       [['running', 'running'], ['queued', 'queued'], ['awaiting_review', 'review'], ['completed', 'done'], ['analyzed', 'analyzed'], ['failed', 'failed']]
         .filter(([state]) => node.counts[state]).map(([state, label]) => `${node.counts[state]} ${label}`).join(' · ') || node.state.replace(/_/g, ' '))
+  const related = (role: string | null) => {
+    root.classList.toggle('has-focus', role !== null)
+    edge.classed('is-related', link => role !== null && (link.source === role || link.target === role))
+    group.classed('is-related', node => role !== null && (node.role === role ||
+      drawn.some(link => (link.source === role && link.target === node.role) || (link.target === role && link.source === node.role))))
+  }
   group.filter(node => node.role !== 'coordinator')
+    .on('mouseenter focus', (_, node) => related(node.role))
+    .on('mouseleave blur', () => related(null))
     .on('click', (_, node) => options.inspect(node.role))
     .on('keydown', (event: KeyboardEvent, node) => {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); options.inspect(node.role) }

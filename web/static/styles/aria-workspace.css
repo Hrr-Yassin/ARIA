@@ -1,0 +1,131 @@
+/* Research workspace aligned with Mission Control: same palette, type scale, control sizes and
+   theme. Load after aria-legacy.css. Layout, element IDs and handlers are unchanged. */
+body[data-aria-page="workspace"] {
+  --header-h: 52px;
+  --sidebar-w: 248px;
+  --intel-w: 360px;
+  background: var(--aria-bg);
+  color: var(--aria-text);
+  font-size: 14px;
+}
+
+/* Header: one 52px bar like the Mission Control top bar */
+body[data-aria-page="workspace"] .app-header {
+  height: var(--header-h); padding: 0 16px; gap: 14px;
+  background: var(--aria-surface); backdrop-filter: none; -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--aria-border);
+}
+body[data-aria-page="workspace"] .brand { gap: 10px; }
+body[data-aria-page="workspace"] .brand-logo {
+  width: 32px; height: 32px; border-radius: 8px; box-shadow: none;
+  background: color-mix(in srgb, var(--aria-primary) 11%, var(--aria-surface));
+  border: 1px solid color-mix(in srgb, var(--aria-primary) 38%, var(--aria-border)); color: var(--aria-primary);
+}
+body[data-aria-page="workspace"] .brand-logo svg { width: 19px; height: 19px; }
+body[data-aria-page="workspace"] .brand-name { font-family: inherit; font-size: 15px; font-weight: 700; letter-spacing: .04em; line-height: 1.1; }
+body[data-aria-page="workspace"] .brand-tag { color: var(--aria-muted); font-size: 11px; }
+body[data-aria-page="workspace"] .session-meta { margin-left: 8px; gap: 18px; align-items: center; flex-wrap: nowrap; }
+body[data-aria-page="workspace"] .session-chip { padding: 0 0 0 14px; background: none; border: 0; border-left: 1px solid var(--aria-border); border-radius: 0; gap: 0; }
+body[data-aria-page="workspace"] .chip-label { font-size: 11px; font-weight: 550; letter-spacing: 0; text-transform: none; color: var(--aria-muted); }
+body[data-aria-page="workspace"] .chip-value { font: 600 13px var(--aria-font-ui); color: var(--aria-text); max-width: 240px; }
+body[data-aria-page="workspace"] .target-chip .chip-value { font-family: var(--aria-font-mono); font-size: 12px; color: var(--aria-text); }
+body[data-aria-page="workspace"] .phase-chip .chip-value { color: var(--aria-primary); }
+body[data-aria-page="workspace"] .header-actions { gap: 8px; }
+body[data-aria-page="workspace"] :where(.auto-btn, .overview-link, .icon-btn) {
+  height: 34px; min-height: 34px; border-radius: 8px; border: 1px solid var(--aria-border);
+  background: var(--aria-raised); color: var(--aria-text); font-size: 12px; font-weight: 600; letter-spacing: 0;
+}
+body[data-aria-page="workspace"] .auto-btn { padding: 0 12px; gap: 7px; }
+body[data-aria-page="workspace"] .icon-btn { width: 34px; }
+body[data-aria-page="workspace"] :where(.auto-btn, .overview-link, .icon-btn):hover { background: var(--aria-hover); border-color: var(--aria-border-strong); color: var(--aria-text); }
+body[data-aria-page="workspace"] .auto-btn[data-state="on"] { color: var(--aria-text); border-color: var(--aria-primary); background: var(--aria-primary-soft); }
+body[data-aria-page="workspace"] .auto-btn[data-state="on"] .auto-dot { background: var(--aria-primary); }
+body[data-aria-page="workspace"] .auto-btn[data-state="on"] .auto-bolt { color: var(--aria-primary); }
+body[data-aria-page="workspace"] .auto-dot { background: var(--aria-muted); }
+body[data-aria-page="workspace"] :where(.auto-btn, .overview-link, .icon-btn) svg { width: 16px; height: 16px; }
+
+/* Sidebar: Mission Control navigation rhythm */
+body[data-aria-page="workspace"] .sidebar { padding: 14px 10px; background: var(--aria-surface); border-right: 1px solid var(--aria-border); animation: none; }
+body[data-aria-page="workspace"] .sidebar-block { margin-bottom: 20px; }
+body[data-aria-page="workspace"] .sidebar-h {
+  margin: 0 0 6px; padding: 4px 9px; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: none; color: var(--aria-muted);
+}
+body[data-aria-page="workspace"] .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+body[data-aria-page="workspace"] .sidebar-head .sidebar-h { margin: 0; }
+body[data-aria-page="workspace"] #new-session-btn {
+  width: auto; min-height: 28px; padding: 3px 9px; font-size: 12px; font-weight: 600; border-radius: 6px;
+  background: var(--aria-raised); border: 1px solid var(--aria-border); color: var(--aria-text);
+}
+body[data-aria-page="workspace"] #new-session-btn:hover { border-color: var(--aria-primary); }
+body[data-aria-page="workspace"] .session-list { gap: 1px; margin: 6px 0 0; }
+body[data-aria-page="workspace"] .session-item {
+  padding: 6px 9px; min-height: 32px; font-size: 13px; line-height: 1.35; color: var(--aria-secondary);
+  border: 1px solid transparent; border-left: 1px solid transparent; border-radius: 6px;
+}
+body[data-aria-page="workspace"] .session-item:hover { background: var(--aria-raised); color: var(--aria-text); }
+body[data-aria-page="workspace"] .session-item.active {
+  background: var(--aria-raised); border-color: var(--aria-border); color: var(--aria-text); font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--aria-primary);
+}
+body[data-aria-page="workspace"] .phase-stepper li { font-size: 12.5px; }
+body[data-aria-page="workspace"] .tool-pill { border-radius: 6px; }
+
+/* Conversation */
+body[data-aria-page="workspace"] .chat-panel { background: var(--aria-bg); animation: none; }
+body[data-aria-page="workspace"] .messages { padding: 24px 40px 16px; gap: 18px; }
+body[data-aria-page="workspace"] .msg-user .msg-bubble { background: var(--aria-raised); border-color: var(--aria-border); border-radius: 12px 12px 4px 12px; }
+body[data-aria-page="workspace"] .msg-header { font-family: inherit; font-size: 11px; color: var(--aria-muted); }
+body[data-aria-page="workspace"] .msg-ai .msg-header::before {
+  font-family: inherit; font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  color: var(--aria-primary); border: 0; border-radius: 4px; padding: 1px 6px;
+  background: var(--aria-primary-soft);
+}
+body[data-aria-page="workspace"] .badge { border-radius: 4px; font-weight: 600; letter-spacing: .04em; }
+body[data-aria-page="workspace"] .badge-phase { background: var(--aria-raised); color: var(--aria-secondary); border: 1px solid var(--aria-border); }
+
+/* Composer */
+body[data-aria-page="workspace"] .input-bar { padding: 12px 40px 18px; }
+body[data-aria-page="workspace"] .input-bar-inner {
+  background: var(--aria-surface); border: 1px solid var(--aria-border); border-radius: 12px; padding: 8px 10px 8px 14px;
+}
+body[data-aria-page="workspace"] .input-bar-inner:focus-within {
+  border-color: var(--aria-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--aria-primary) 18%, transparent);
+}
+body[data-aria-page="workspace"] .user-input { color: var(--aria-text); background: transparent; border: 0; }
+body[data-aria-page="workspace"] .user-input::placeholder { color: var(--aria-muted); }
+body[data-aria-page="workspace"] .input-select {
+  height: 30px; padding: 0 8px; font-size: 12px; border-radius: 6px;
+  background: var(--aria-raised); border: 1px solid var(--aria-border); color: var(--aria-text);
+}
+body[data-aria-page="workspace"] .send-btn { width: 32px; height: 32px; }
+body[data-aria-page="workspace"] .send-btn:hover { transform: none; }
+body[data-aria-page="workspace"] .send-btn:disabled { background: var(--aria-raised); border-color: var(--aria-border); color: var(--aria-muted); }
+
+/* Evidence panel tabs */
+body[data-aria-page="workspace"] .intel-panel { background: var(--aria-surface); border-left: 1px solid var(--aria-border); animation: none; }
+body[data-aria-page="workspace"] .intel-tabs { border-bottom: 1px solid var(--aria-border); padding: 4px 8px 0; }
+body[data-aria-page="workspace"] .intel-tab { color: var(--aria-muted); font-size: 12px; font-weight: 600; padding: 9px 8px; }
+body[data-aria-page="workspace"] .intel-tab:hover { color: var(--aria-text); }
+body[data-aria-page="workspace"] .intel-tab.active { color: var(--aria-text); border-bottom-color: var(--aria-primary); }
+body[data-aria-page="workspace"] .intel-empty { color: var(--aria-muted); }
+
+/* Settings drawer and shared controls */
+body[data-aria-page="workspace"] .settings-panel { background: var(--aria-surface); border-left: 1px solid var(--aria-border); box-shadow: var(--aria-shadow); }
+body[data-aria-page="workspace"] .btn { border-radius: 8px; font-weight: 600; font-size: 12px; }
+body[data-aria-page="workspace"] .btn-ghost { background: var(--aria-raised); border: 1px solid var(--aria-border); color: var(--aria-text); }
+body[data-aria-page="workspace"] .btn-ghost:hover:not(:disabled) { border-color: var(--aria-primary); background: var(--aria-hover); }
+body[data-aria-page="workspace"] :where(input, textarea, select) { background: var(--aria-bg); border-color: var(--aria-border); color: var(--aria-text); }
+body[data-aria-page="workspace"] :where(.cvss-chip.crit, .port-pill[data-sev="critical"]) { color: var(--aria-danger); background: var(--aria-danger-soft); }
+body[data-aria-page="workspace"] :where(.cvss-chip.high, .port-pill[data-sev="high"]) { color: var(--aria-warning); background: var(--aria-warning-soft); }
+body[data-aria-page="workspace"] :where(.cvss-chip.med, .port-pill[data-sev="medium"]) { color: var(--aria-telemetry); background: var(--aria-telemetry-soft); }
+body[data-aria-page="workspace"] .theme-toggle svg { width: 16px; height: 16px; }
+html[data-mission-embedded] .theme-toggle { display: none; }
+
+@media (max-width: 768px) {
+  body[data-aria-page="workspace"] { --header-h: 116px; }
+  body[data-aria-page="workspace"] .app-header { height: auto; min-height: var(--header-h); padding: 10px 14px; }
+  body[data-aria-page="workspace"] .session-chip:first-child { padding-left: 0; border-left: 0; }
+  body[data-aria-page="workspace"] .messages, body[data-aria-page="workspace"] .input-bar { padding-inline: 14px; }
+}
+body[data-aria-page="workspace"] .auto-log { background: var(--aria-surface); border-color: var(--aria-border); }
+body[data-aria-page="workspace"] .auto-log-header { background: var(--aria-raised); border-bottom-color: var(--aria-border); }

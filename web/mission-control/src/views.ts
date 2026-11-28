@@ -4,18 +4,25 @@ import { badge, button, card, count, date, el, empty, fields, human, labelContro
   select, status, windowed } from './dom'
 import { budgetSummary, eventDetail, recordFields, sourceCard, taskState, taskTitle, type Detail, type Go, type Lazy } from './panels'
 import type { Edge, Node as GraphNode } from './graph'
+import type { Lane, LaneMark } from './lanes'
+import { deriveTopology, type Link } from './roles'
+import { progressSummary, workload } from './workload'
+import { activityStrip, type Window } from './activity'
+import { roleLabels } from './contracts'
 import { conflictDispositionForm, dispositionForm, filterFindings, findingHistory } from './evidence-review'
 
 type ReplayWindow = { records: TimelineEvent[]; capturedAt: number; campaignId: string | null; gap: boolean }
 
 export type Filters = { sessionQuery: string; sessionState: string; sessionDate: string; role: string; run: string;
   task: string; taskState: string; taskLayout: string; findingState: string; findingQuery: string; eventQuery: string; eventSource: string; replay: ReplayWindow | null; replayIndex: number;
-  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string; decision: string }
+  renderer: string; provider: string; model: string; campaign: string; attemptAgent: string; timeWindow: string; decision: string
+  eventWindow: Window }
 export const defaultFilters = (): Filters => ({ sessionQuery: '', sessionState: '', sessionDate: '', role: '', run: '',
   task: '', taskState: '', taskLayout: 'table', findingState: '', findingQuery: '', eventQuery: '', eventSource: '', replay: null, replayIndex: 0, renderer: 'canvas',
-  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '', decision: '' })
+  provider: '', model: '', campaign: '', attemptAgent: '', timeWindow: '', decision: '', eventWindow: null })
 
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort()
+const roleLabelFor = (role: string) => roleLabels[role] ?? human(role)
 function filterText(label: string, value: string, key: string, update: (value: string) => void) {
   const search = el('input')
   search.type = 'search'
@@ -475,30 +482,36 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
   }
   const taskList = (items: Json[]) => windowed(items, record => recordButton(taskTitle(record),
     human(record.owner_role) + ' · ' + text(record.reason, date(record.created_at)), record.state, () => inspectTask(record)), 'Task records')
-  const graph = el('div', 'viz', empty('Preparing the orchestration graph…'))
+  const graph = el('div', 'viz lanes', empty('Preparing activity lanes…'))
   const visibleAgents = roster.filter(row => !filters.role || row.id === filters.role)
   const evidenceById = new Map(evidence.map(item => [text(item.id), item]))
-  const graphTasks = visibleTasks.slice(0, 80)
+  const laneLimit = 300
+  const graphTasks = visibleTasks.slice(0, laneLimit)
   const taskById = new Map(graphTasks.map(item => [text(item.id), item]))
-  const agentById = new Map(visibleAgents.map(item => [text(item.id), item]))
-  const linkedEvidence = advanced ? new Set(graphTasks.flatMap(task => strings(task.evidence_inputs)).slice(0, 80)) : new Set<string>()
-  const graphNodes: GraphNode[] = [
-    ...visibleAgents.map(record => ({ id: 'a:' + text(record.id), label: human(record.id), column: 0, kind: 'Agent',
-      state: observedState(record) })),
-    ...graphTasks.map(task => ({ id: 't:' + text(task.id), label: taskTitle(task), column: 1, kind: 'Task', state: text(task.state, 'unknown') })),
-    ...[...linkedEvidence].filter(id => evidenceById.has(id)).map(id => ({
-      id: 'e:' + id, label: text(evidenceById.get(id)?.summary, id), column: 2, kind: 'Evidence', state: 'recorded'
-    }))
-  ]
-  const edges: Edge[] = graphTasks.flatMap(task => [
-    { source: 'a:' + text(task.owner_role), target: 't:' + text(task.id), kind: 'Assignment' },
-    ...strings(task.dependencies).map(id => ({ source: 't:' + id, target: 't:' + text(task.id), kind: 'Dependency' })),
-    ...(advanced ? strings(task.evidence_inputs).map(id => ({ source: 't:' + text(task.id), target: 'e:' + id, kind: 'Evidence reference' })) : [])
-  ])
-  if (graphNodes.length && (mode === 'agents' || filters.taskLayout === 'dependencies')) lazy(graph, async () => {
-    const module = await import('./graph')
+  const agentById = new Map(roster.map(item => [text(item.id), item]))
+  const filtered = Boolean(filters.role || filters.run || filters.taskState || filters.task)
+  const laneRoles = deriveTopology(graphTasks, roster).roles
+    .filter(role => role.tasks.length || (!filtered && role.registered))
+  const lanes: Lane[] = laneRoles.map(role => ({ id: role.role, label: role.label, state: role.state, count: role.tasks.length }))
+  const timeOf = (value: unknown) => {
+    const time = Date.parse(text(value))
+    return Number.isFinite(time) ? time : null
+  }
+  const marks: LaneMark[] = graphTasks.filter(task => text(task.owner_role)).map(task => ({
+    id: text(task.id), label: taskTitle(task), lane: text(task.owner_role), state: text(task.state, 'unknown'),
+    time: timeOf(task.created_at), dependencies: strings(task.dependencies), evidence: strings(task.evidence_inputs),
+    note: human(task.owner_role) + ' · ' + human(task.state) + ' · ' + date(task.created_at) +
+      (number(task.revision) !== null ? ' · revision ' + task.revision : '')
+  }))
+  const cited = new Set(marks.flatMap(mark => mark.evidence))
+  const laneEvidence = advanced ? [...cited].filter(id => evidenceById.has(id)).slice(0, 120).map(id => {
+    const record = evidenceById.get(id)!
+    return { id, label: text(record.summary, id), time: timeOf(record.cataloged_at ?? record.source_timestamp) }
+  }) : []
+  if (lanes.length && marks.length && (mode === 'agents' || filters.taskLayout === 'dependencies')) lazy(graph, async () => {
+    const module = await import('./lanes')
     if (!graph.isConnected) return
-    return module.mountGraph(graph, { nodes: graphNodes, edges, label: 'Agent assignments and recorded dependencies',
+    return module.mountLanes(graph, { lanes, marks, evidence: laneEvidence, label: 'Agent assignments and recorded dependencies',
       motion: store.preferences.motion, inspect(id) {
         const type = id.slice(0, 2)
         const key = id.slice(2)
@@ -507,52 +520,28 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
         if (type === 'e:' && evidenceById.has(key)) inspectEvidence(evidenceById.get(key)!)
       } })
   })
-  if (mode === 'communication') return [sourceCard(store, 'team', 'Recorded coordination', () => [
-    el('p', 'subtle', 'Task history shows captured dependency roles and evidence prepared for review. Message delivery is available only when independently recorded.'),
-    ...(visibleTasks.length ? [windowed(visibleTasks, task => recordButton(taskTitle(task), human(task.owner_role),
-      task.state, () => { void inspectTaskTrace(task) }), 'Communication task histories')] : [empty('No task histories retained.')]),
-  ])]
-  if (mode === 'tasks') {
-    const ordered = [...visibleTasks].sort((a, b) => text(a.created_at).localeCompare(text(b.created_at)))
-    const queued = ordered.filter(task => queuedSavedReview(task, store.sid))
-    const selectReviews = button('Select saved-evidence reviews', () => selectSavedReviews(queued))
-    selectReviews.disabled = Boolean(store.action) || store.slot('team').state !== 'available'
-    const shownStates = unique(ordered.map(task => text(task.state, 'unknown')))
-    const table = el('table', 'task-table', el('thead', '', el('tr', '', ...['Task', 'Agent', 'State', 'Created'].map(label => {
-      const heading = el('th', '', label)
-      heading.scope = 'col'
-      return heading
-    }))), el('tbody', '', ...ordered.slice(0, 100).map(task => el('tr', '',
-      el('td', '', button(taskTitle(task), () => inspectTask(task), 'button small')),
-      el('td', '', human(task.owner_role)), el('td', '', badge(task.state)), el('td', '', date(task.created_at))))))
-    return [sourceCard(store, 'team', 'Task center', () => [
-      el('div', 'filter-bar', labelControl('Task layout', select([['table', 'Table'], ['board', 'Kanban board'],
-        ['timeline', 'Creation timeline'], ['dependencies', 'Dependencies']], filters.taskLayout,
-        value => { filters.taskLayout = value; change() })),
-        filterText('Search tasks', filters.task, 'task-query', value => { filters.task = value; change() }),
-        filterSelect('Task state', unique(tasks.map(task => text(task.state))), filters.taskState,
-          value => { filters.taskState = value; change() })),
-      ...(ordered.length ? [
-        filters.taskLayout === 'dependencies' ? graph : filters.taskLayout === 'timeline' ? taskList(ordered) :
-          filters.taskLayout === 'board' ? el('div', 'task-board', ...shownStates.map(state =>
-            el('section', 'stack', el('h3', '', human(state)), taskList(ordered.filter(task => text(task.state, 'unknown') === state))))) :
-            el('div', 'table-scroll', table),
-        ...(filters.taskLayout === 'table' && ordered.length > 100 ? [empty('Showing 100 tasks. Filter or use the timeline for more.')] : []),
-        ...(filters.taskLayout === 'dependencies' && visibleTasks.length > 80 ? [empty('Showing 80 tasks. Filter to inspect other dependencies.')] : []),
-      ] : [empty('No recorded tasks match these filters.')]),
-    ], queued.length ? selectReviews : undefined)]
+  const untimed = marks.filter(mark => mark.time === null).length
+  const lanesCaption = el('div', 'lanes-legend',
+    el('span', 'legend-item', el('i', 'legend-dot'), 'Task, by creation time and state'),
+    el('span', 'legend-item', el('i', 'legend-line is-dependency'), 'Stored dependency'),
+    advanced ? el('span', 'legend-item', el('i', 'legend-diamond'), 'Cited evidence (hover a task)') : null,
+    untimed ? el('span', 'legend-item', el('i', 'legend-dot is-hollow'), untimed + ' without a recorded time, at the right edge') : null)
+  // Role-level summary shared by the topology, the workload panel and the handoff list.
+  const roleTopology = deriveTopology(tasks, roster)
+  const inspectRole = (role: string) => {
+    const record = agentById.get(role)
+    if (record) inspectAgent(record)
   }
   const topologyRoot = el('div', 'topology')
   topologyRoot.setAttribute('aria-describedby', 'topology-legend')
   if (ledger) lazy(topologyRoot, async () => {
     const module = await import('./topology')
     if (!topologyRoot.isConnected) return
-    const topology = module.deriveTopology(tasks, roster)
     const motion = store.preferences.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches
-    return module.mountTopology(topologyRoot, topology, { motion, inspect: role => {
-      const summary = topology.roles.find(item => item.role === role)
+    return module.mountTopology(topologyRoot, roleTopology, { motion, inspect: role => {
+      const summary = roleTopology.roles.find(item => item.role === role)
       if (!summary) return
-      const links = topology.links.filter(link => link.source === role || link.target === role)
+      const links = roleTopology.links.filter(link => link.source === role || link.target === role)
       detail(summary.label, [
         el('div', 'status-pair', badge(summary.state, human(summary.state)),
           badge(summary.registered ? 'available' : 'unavailable', summary.registered ? 'Registered role' : 'Not registered')),
@@ -566,14 +555,95 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
           text(task.reason, date(task.created_at)), task.state, () => inspectTask(task)))) : empty('No task assigned to this role.')])
     } })
   })
+  const legend = el('div', 'topology-legend',
+    el('span', 'legend-item', el('i', 'legend-line is-assignment'), 'Assignment'),
+    el('span', 'legend-item', el('i', 'legend-line is-dependency'), 'Dependency handoff'),
+    el('span', 'legend-item', el('i', 'legend-line is-evidence'), 'Shared evidence'),
+    el('span', 'legend-sep'),
+    ...([['queued', 'Queued'], ['running', 'Running'], ['awaiting_review', 'Awaiting review'], ['blocked', 'Blocked'],
+      ['completed', 'Completed'], ['failed', 'Failed'], ['cancelled', 'Cancelled']] as const)
+      .map(([state, label]) => {
+        const dot = el('i', 'legend-dot')
+        dot.dataset.state = state
+        return el('span', 'legend-item', dot, label)
+      }))
+  legend.id = 'topology-legend'
+  const topologyCard = (title: string, id: string) => card(title, [
+    ledger ? topologyRoot : (status(store.slot('team')) ?? empty('Loading the team ledger…')),
+    legend,
+    el('p', 'subtle', 'Ring segments show each role\'s tasks by state. Hover a role to trace its handoffs; a pulsing halo means a task is running now.')
+  ], { id })
+  const linkLabel: Record<Link['kind'], string> = { assignment: 'Assignment', dependency: 'Dependency handoff', evidence: 'Shared evidence' }
+  const handoffs = [...roleTopology.links].sort((a, b) => (a.kind === 'assignment' ? 1 : 0) - (b.kind === 'assignment' ? 1 : 0) || b.count - a.count)
+  if (mode === 'communication') return [
+    topologyCard('Handoff map', 'communication-topology'),
+    sourceCard(store, 'team', 'Recorded handoffs', () => [
+      el('p', 'subtle', 'Each row is a relation stored in the team ledger: the coordinator assigning work, a task depending on another role\'s task, or two roles citing the same evidence. Message delivery between agents is not recorded.'),
+      ...(handoffs.length ? [el('div', 'handoffs', ...handoffs.map(link => {
+        const row = el('button', 'handoff-row', el('span', 'handoff-route', el('strong', '', roleLabelFor(link.source)),
+          el('span', 'handoff-arrow', link.kind === 'evidence' ? '↔' : '→'), el('strong', '', roleLabelFor(link.target))),
+          el('span', 'handoff-kind', el('i', 'legend-line is-' + link.kind), linkLabel[link.kind]),
+          el('span', 'handoff-count', count(link.count) + (link.count === 1 ? ' record' : ' records')),
+          link.active ? badge('running', 'Consuming task running') : el('span', ''))
+        row.type = 'button'
+        row.addEventListener('click', () => inspectRole(link.kind === 'assignment' ? link.target : link.source))
+        return row
+      }))] : [empty('No relation between roles is recorded yet.')])
+    ]),
+    sourceCard(store, 'team', 'Recorded coordination', () => [
+      el('p', 'subtle', 'Task histories show captured dependency roles and evidence prepared for review.'),
+      ...(visibleTasks.length ? [windowed(visibleTasks, task => recordButton(taskTitle(task),
+        [human(task.owner_role), human(task.state), number(task.revision) !== null ? 'revision ' + task.revision : '',
+          text(task.reason, date(task.created_at))].filter(Boolean).join(' · '),
+        task.state, () => { void inspectTaskTrace(task) }), 'Communication task histories')] : [empty('No task histories retained.')]),
+    ])]
+  if (mode === 'tasks') {
+    const ordered = [...visibleTasks].sort((a, b) => text(a.created_at).localeCompare(text(b.created_at)))
+    const queued = ordered.filter(task => queuedSavedReview(task, store.sid))
+    const selectReviews = button('Select saved-evidence reviews', () => selectSavedReviews(queued))
+    selectReviews.disabled = Boolean(store.action) || store.slot('team').state !== 'available'
+    const shownStates = unique(ordered.map(task => text(task.state, 'unknown')))
+    const columns = el('colgroup', '', ...['task', 'agent', 'state', 'attempts', 'created'].map(name => el('col', 'col-' + name)))
+    const table = el('table', 'task-table', columns, el('thead', '', el('tr', '', ...['Task', 'Agent', 'State', 'Attempts', 'Created'].map(label => {
+      const heading = el('th', '', label)
+      heading.scope = 'col'
+      return heading
+    }))), el('tbody', '', ...ordered.slice(0, 100).map(task => {
+      const budget = object(task.budget)
+      const open = el('button', 'task-link', el('strong', '', taskTitle(task)),
+        el('small', '', text(task.reason, number(task.revision) !== null ? 'Revision ' + task.revision : 'No recorded reason')))
+      open.type = 'button'
+      open.addEventListener('click', () => inspectTask(task))
+      return el('tr', '',
+        el('td', '', open), el('td', '', human(task.owner_role)), el('td', '', badge(task.state)),
+        el('td', 'numeric', count(task.attempts, '—') + (number(budget?.max_attempts) !== null ? ' / ' + count(budget?.max_attempts) : '')),
+        el('td', 'nowrap', date(task.created_at)))
+    })))
+    return [sourceCard(store, 'team', 'Task center', () => [
+      el('div', 'filter-bar', labelControl('Task layout', select([['table', 'Table'], ['board', 'Kanban board'],
+        ['timeline', 'Creation timeline'], ['dependencies', 'Activity lanes']], filters.taskLayout,
+        value => { filters.taskLayout = value; change() })),
+        filterText('Search tasks', filters.task, 'task-query', value => { filters.task = value; change() }),
+        filterSelect('Task state', unique(tasks.map(task => text(task.state))), filters.taskState,
+          value => { filters.taskState = value; change() })),
+      ...(ordered.length ? [
+        progressSummary(ordered),
+        filters.taskLayout === 'dependencies' ? (marks.length ? graph : empty('No recorded task matches these filters.')) : filters.taskLayout === 'timeline' ? taskList(ordered) :
+          filters.taskLayout === 'board' ? el('div', 'task-board', ...shownStates.map(state =>
+            el('section', 'stack', el('h3', '', human(state)), taskList(ordered.filter(task => text(task.state, 'unknown') === state))))) :
+            el('div', 'table-scroll', table),
+        ...(filters.taskLayout === 'table' && ordered.length > 100 ? [empty('Showing 100 tasks. Filter or use the timeline for more.')] : []),
+        ...(filters.taskLayout === 'dependencies' && visibleTasks.length > laneLimit ? [empty('Lanes show the first ' + laneLimit + ' matching tasks.')] : []),
+      ] : [empty('No recorded tasks match these filters.')]),
+    ], queued.length ? selectReviews : undefined)]
+  }
   return [
-    ...(mode === 'agents' ? [card('Live agent topology', [
-      ledger ? topologyRoot : (status(store.slot('team')) ?? empty('Loading the team ledger…')),
-      Object.assign(el('p', 'subtle topology-legend', 'Ring segments show each role\'s tasks by state. Arrows from the coordinator are assignments; ' +
-        'curved arrows are dependency handoffs between roles; dotted curves join roles citing the same evidence. ' +
-        'A pulsing halo or flowing edge means a task is running now.'), { id: 'topology-legend' })
-    ], { id: 'live-topology' })] : []),
-    card('Recorded orchestration', [
+    ...(mode === 'agents' ? [topologyCard('Live agent topology', 'live-topology'),
+      sourceCard(store, 'team', 'Agent workload', () => laneRoles.length || roleTopology.roles.some(role => role.registered) ? [
+        progressSummary(tasks),
+        workload(roleTopology.roles.filter(role => role.registered || role.tasks.length), inspectRole, role => agentById.has(role))
+      ] : [empty('No registered role or recorded task.')])] : []),
+    card('Activity lanes', [
       el('div', 'filter-grid',
         filterSelect('Agent', unique([...roster.map(row => text(row.id)), ...tasks.map(task => text(task.owner_role))]), filters.role,
           value => { filters.role = value; change() }),
@@ -584,9 +654,10 @@ export function agents(store: MissionStore, detail: Detail, go: Go, lazy: Lazy, 
         filterText('Search tasks', filters.task, 'task-query', value => { filters.task = value; change() })),
       ...(status(store.slot('team')) ? [status(store.slot('team'))!] : []),
       ...(status(store.slot('roster')) ? [status(store.slot('roster'))!] : []),
-      ...(visibleTasks.length > 80 ? [empty('Graph shows the first 80 matching tasks.')] : []),
-      graphNodes.length ? graph : empty('No visible assignments or registered roles for this selection.'),
-      el('p', 'subtle', 'Solid links show task assignments. Dashed links follow stored dependencies. Dotted links identify recorded evidence references.')
+      ...(visibleTasks.length > laneLimit ? [empty('Lanes show the first ' + laneLimit + ' matching tasks.')] : []),
+      lanes.length && marks.length ? graph : empty(filtered ? 'No recorded task matches these filters.' :
+        'No task is recorded for this session yet. Lanes appear when the coordinator assigns work.'),
+      ...(marks.length ? [lanesCaption] : [])
     ]),
     el('div', 'split-grid',
       card('Agent inventory', visibleAgents.length ? visibleAgents.map(record => recordButton(human(record.id),
@@ -839,9 +910,14 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
         a.id.localeCompare(b.id))
   const replay = filters.replay
   const all = replay?.records ?? current
-  const filtered = all.filter(event => (!filters.eventSource || filters.eventSource === event.source) &&
+  const matching = all.filter(event => (!filters.eventSource || filters.eventSource === event.source) &&
     [event.kind, event.stage, event.agent, event.state, event.task_id, event.run_id, event.job_id, event.id, event.entity_id, event.correlation_id,
       event.model, event.provider, ...event.evidence_ids].some(field => text(field).toLowerCase().includes(filters.eventQuery.toLowerCase())))
+  const eventRange = filters.eventWindow
+  const filtered = eventRange ? matching.filter(event => {
+    const time = Date.parse(event.timestamp)
+    return time >= eventRange.from && time < eventRange.to
+  }) : matching
   const oldestFirst = replay ? filtered.slice().reverse() : []
   const index = Math.min(filters.replayIndex, oldestFirst.length - 1)
   const display = replay ? oldestFirst.slice(0, index + 1).reverse() : filtered
@@ -920,6 +996,11 @@ export function events(store: MissionStore, detail: Detail, lazy: Lazy, filters:
     if (journalStatus) options.push(journalStatus)
     if (store.eventError) options.push(el('p', 'subtle', (all.length ? 'Stale events · ' : '') + store.eventError))
   }
+  if (matching.length) options.push(activityStrip(matching, eventRange, next => {
+    filters.eventWindow = next
+    filters.replayIndex = 0
+    change()
+  }))
   const knownWindow = !!replay || (archived ? archived.state === 'available' : !store.eventsDenied &&
     (store.feed.team?.state === 'available' || store.feed.campaign?.state === 'available' || !!operations))
   if (knownWindow) options.push(el('p', 'subtle', count(display.length) + ' retained ' +
@@ -1263,6 +1344,54 @@ export function investigation(store: MissionStore, detail: Detail, lazy: Lazy, f
   ]
 }
 
+/** Usage against the engagement's model quota, plus failure and timing for the selected attempts. */
+function usageTiles(data: Json | null, settled: Json[], failed: Json[], filtered: Json[]): HTMLElement {
+  const limits = object(data?.limits)
+  const usage = object(data?.usage)
+  const remaining = object(object(data?.admission)?.remaining)
+  const compact = (value: unknown) => {
+    const measured = number(value)
+    return measured === null ? 'Unknown' : new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(measured)
+  }
+  const share = (value: unknown, max: unknown) => {
+    const used = number(value), limit = number(max)
+    return used !== null && limit ? used / limit : null
+  }
+  const tile = (label: string, value: string, note: string, ratio: number | null, tone = '') => {
+    const node = el('div', 'kpi', el('span', 'kpi-label', label), el('strong', 'kpi-value', value), el('span', 'kpi-note', note))
+    if (ratio !== null) {
+      const fill = el('i', '')
+      fill.style.width = Math.min(100, Math.max(ratio > 0 ? 2 : 0, ratio * 100)) + '%'
+      const meter = el('span', 'kpi-meter', fill)
+      meter.setAttribute('role', 'img')
+      meter.setAttribute('aria-label', label + ' ' + Math.round(ratio * 100) + '% of the engagement limit')
+      node.append(meter)
+      node.dataset.level = ratio >= 1 ? 'high' : ratio >= 0.8 ? 'elevated' : 'normal'
+    }
+    if (tone) node.dataset.tone = tone
+    return node
+  }
+  const reasons = new Map<string, number>()
+  for (const row of failed) reasons.set(text(row.error_code, 'unrecorded'), (reasons.get(text(row.error_code, 'unrecorded')) ?? 0) + 1)
+  const topReasons = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([code, total]) => total + ' ' + human(code).toLowerCase()).join(' · ')
+  const timing = filtered.map(row => number(object(row.timings)?.pool_attempt_ms) ?? number(object(row.timings)?.provider_attempt_ms))
+    .filter((value): value is number => value !== null).sort((a, b) => a - b)
+  const at = (p: number) => timing[Math.min(timing.length - 1, Math.floor((timing.length - 1) * p))]
+  const ms = (value: number) => value < 1000 ? Math.round(value) + ' ms' : (value / 1000).toFixed(2) + ' s'
+  if (!data) return el('div', 'kpi-grid', tile('Model accounting', 'Unavailable', 'The accounting source has not responded.', null))
+  return el('div', 'kpi-grid',
+    tile('Model calls', count(usage?.calls) + ' / ' + count(limits?.max_calls), count(remaining?.calls) + ' remaining',
+      share(usage?.calls, limits?.max_calls)),
+    tile('Reserved tokens', compact(usage?.reserved_tokens) + ' / ' + compact(limits?.max_tokens), compact(remaining?.tokens) + ' headroom',
+      share(usage?.reserved_tokens, limits?.max_tokens)),
+    tile('Reserved cost', money(usage?.reserved_cost_microusd) + ' / ' + money(limits?.max_cost_microusd),
+      'Accounted ' + money(usage?.reported_cost_microusd), share(usage?.reserved_cost_microusd, limits?.max_cost_microusd)),
+    tile('Failed attempts', settled.length ? (100 * failed.length / settled.length).toFixed(1) + '%' : '—',
+      failed.length ? topReasons : settled.length ? 'No failure recorded' : 'No settled attempt in this selection', null, failed.length ? 'bad' : ''),
+    tile('Median response', timing.length ? ms(at(0.5)) : '—',
+      timing.length ? 'p90 ' + ms(at(0.9)) + ' · ' + count(timing.length) + ' measured' : 'No timing recorded', null))
+}
+
 export function analytics(store: MissionStore, detail: Detail, lazy: Lazy, filters: Filters, change: () => void) {
   const data = store.value('budget')
   const attempts = rows(data?.attempts)
@@ -1317,6 +1446,7 @@ export function analytics(store: MissionStore, detail: Detail, lazy: Lazy, filte
   }
   const providerGroups = unique(filtered.map(row => text(row.provider)))
   return [
+    usageTiles(data, settled, failed, filtered),
     sourceCard(store, 'budget', 'Engagement limits and admission', value => budgetSummary(value, true)),
     card('Provider attempts', [
       el('div', 'filter-grid',

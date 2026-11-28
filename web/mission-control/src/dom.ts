@@ -1,4 +1,5 @@
-import { number, text, type Slot } from './api'
+import { number, text } from './values'
+import type { Slot } from './api'
 
 type Child = Node | string | null | undefined | false
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: Child[]): HTMLElementTagNameMap[K] {

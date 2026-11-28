@@ -13,7 +13,7 @@
   --line: var(--aria-border); --line-strong: var(--aria-border-strong);
   --text: var(--aria-text); --text-2: var(--aria-secondary); --text-3: var(--aria-muted);
   --brass: var(--aria-primary); --brass-bright: var(--aria-primary); --brass-soft: var(--aria-primary-soft);
-  --teal: var(--aria-telemetry); --teal-soft: #142c36;
+  --teal: var(--aria-telemetry); --teal-soft: var(--aria-telemetry-soft);
   --good: var(--aria-success); --good-soft: var(--aria-success-soft);
   --serious: var(--aria-warning); --serious-soft: var(--aria-warning-soft);
   --critical: var(--aria-danger); --critical-soft: var(--aria-danger-soft);
@@ -25,11 +25,11 @@
   --acc: var(--aria-primary); --acch: var(--aria-primary); --accl: var(--aria-primary-soft);
   --ok: var(--aria-success); --okb: var(--aria-success-soft); --err: var(--aria-danger); --errb: var(--aria-danger-soft);
   --warn: var(--aria-warning); --warnb: var(--aria-warning-soft); --crit: var(--aria-danger); --high: var(--aria-warning);
-  --med: var(--aria-warning); --blue: var(--aria-primary); --purple: #c5b5f4;
+  --med: var(--aria-warning); --blue: var(--aria-telemetry); --purple: var(--aria-primary);
   --font: var(--aria-font-ui); --mono: var(--aria-font-mono); --r: var(--aria-radius-md);
 }
 body[data-aria-page="workspace"] .app-header {
-  background: #101722ed; border-bottom-color: var(--aria-border);
+  background: color-mix(in srgb, var(--aria-surface) 92%, transparent); border-bottom-color: var(--aria-border);
 }
 body[data-aria-page="workspace"] .brand-logo {
   background: var(--aria-primary-soft); color: var(--aria-primary);
@@ -39,7 +39,7 @@ body[data-aria-page="workspace"] :where(.new-session-btn, .send-btn) { color: va
 body[data-aria-page="dashboard"]::before { opacity: .3; }
 body[data-aria-page="dashboard"] :where(.panel-heading h2, .campaign-summary strong) { font-weight: 500; }
 body[data-aria-page="login"] {
-  background: radial-gradient(ellipse at 20% 0%, #1b2c4c80, transparent 55%), var(--aria-bg);
+  background: var(--aria-bg);
   color: var(--aria-text); padding: 24px;
 }
 body[data-aria-page="login"] .login-card {
@@ -55,9 +55,9 @@ body[data-aria-page="login"] .field input {
 }
 body[data-aria-page="login"] .field input::placeholder { color: var(--aria-muted); }
 body[data-aria-page="login"] .btn-login {
-  min-height: 46px; background: var(--aria-primary); color: var(--aria-on-primary);
+  min-height: 46px; background: var(--aria-primary-fill); color: var(--aria-on-primary);
 }
-body[data-aria-page="login"] .btn-login:hover { background: #bed0ff; }
+body[data-aria-page="login"] .btn-login:hover { background: var(--aria-primary-hover); }
 body[data-aria-page="login"] .error { color: var(--aria-danger); line-height: 1.6; }
 body[data-aria-page="admin"] .nav-item { font-family: inherit; text-align: left; background: transparent; border: 0; border-left: 2px solid transparent; }
 body[data-aria-page="admin"] .nav-item.active { background: var(--accl); border-left-color: var(--acc); }
@@ -78,9 +78,9 @@ body[data-aria-page="workspace"] .auto-btn[data-state="on"] .auto-dot { animatio
 body[data-aria-page="workspace"] .auto-glow { display: none; }
 body[data-aria-page="dashboard"] .phase-beacon.is-live .phase-tick[data-state="current"]::after { animation: none; }
 body[data-aria-page="workspace"] .btn-primary { color: var(--aria-on-primary); }
-body[data-aria-page="workspace"] .btn-primary:hover:not(:disabled) { background: #bed0ff; }
-body[data-aria-page="workspace"] .btn-success { color: var(--aria-on-primary); }
-body[data-aria-page="workspace"] .btn-success:hover:not(:disabled) { background: #9fe6c3; }
+body[data-aria-page="workspace"] .btn-primary:hover:not(:disabled) { background: var(--aria-primary-hover); }
+body[data-aria-page="workspace"] .btn-success { color: var(--aria-on-success); }
+body[data-aria-page="workspace"] .btn-success:hover:not(:disabled) { background: color-mix(in srgb, var(--aria-success) 85%, var(--aria-text)); }
 @media (max-width: 768px) {
   body[data-aria-page="workspace"] { --header-h: 116px; }
   body[data-aria-page="workspace"] .app-header {
@@ -99,8 +99,15 @@ body[data-aria-page="workspace"] .btn-success:hover:not(:disabled) { background:
 
 /* Filled legacy actions need dark text on the shared light interaction fill. */
 body[data-aria-page="workspace"] .cmd-btn-run { color: var(--aria-on-primary); }
-body[data-aria-page="workspace"] :where(.cmd-btn-run, .send-btn):hover { background: #bed0ff; border-color: #bed0ff; }
-body[data-aria-page="dashboard"] .topbar { background: #101722ed; }
+body[data-aria-page="workspace"] :where(.cmd-btn-run, .send-btn):hover { background: var(--aria-primary-hover); border-color: var(--aria-primary-hover); }
+body[data-aria-page="dashboard"] .topbar { background: color-mix(in srgb, var(--aria-surface) 92%, transparent); }
 body[data-aria-page="dashboard"] .state-pill:is([data-state="scheduled"], [data-state="paused"], [data-state="pausing"]) {
   color: var(--aria-warning); background: var(--aria-warning-soft); border-color: currentColor;
 }
+
+/* Filled actions use the deeper fill token so white text keeps AA contrast in both themes. */
+body[data-aria-page="workspace"] :where(.btn-primary, .cmd-btn-run, .send-btn) {
+  background: var(--aria-primary-fill); border-color: var(--aria-primary-fill); color: var(--aria-on-primary);
+}
+body[data-aria-page="admin"] :where(.refresh-btn, .cu-btn) { background: var(--aria-primary-fill); color: var(--aria-on-primary); }
+body[data-aria-page="admin"] :where(.refresh-btn, .cu-btn):hover { background: var(--aria-primary-hover); }

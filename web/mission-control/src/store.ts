@@ -9,7 +9,7 @@ const viewReads: Record<View, SourceKey[]> = {
   control: ['session', 'policy', 'readiness', 'campaign', 'budget', 'quotes', 'team', 'operations', 'run', 'program'],
   workspace: ['session'],
   sessions: ['sessions'], agents: ['team', 'roster', 'budget', 'toolRegistry'], operations: ['operations', 'run', 'campaign'],
-  tasks: ['team', 'roster', 'budget'], communication: ['team'],
+  tasks: ['team', 'roster', 'budget'], communication: ['team', 'roster'],
   events: ['run', 'operations', 'campaignHistory', 'budget'], investigation: ['team', 'research', 'verification', 'findings', 'hosts', 'appMap', 'reports'],
   'asset-graph': ['team', 'research', 'verification', 'session', 'hosts', 'appMap', 'reports', 'traffic'],
   'exploration-graph': ['team', 'research', 'verification', 'run', 'operations'],
