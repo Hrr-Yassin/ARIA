@@ -400,8 +400,11 @@ async def check_conversation_recovery(page, client: httpx.AsyncClient, owner: di
         parsed = urlsplit(url)
         return parsed.path == path + '/events' and parse_qs(parsed.query).get('limit') == ['1']
 
+    def is_mutation(request) -> bool:
+        return request.url == mutation_url and request.method == 'POST'
+
     def is_post(response) -> bool:
-        return response.url == mutation_url and response.request.method == 'POST'
+        return is_mutation(response.request)
 
     await expect(composer).to_have_value('')
     async with page.expect_response(
@@ -421,7 +424,8 @@ async def check_conversation_recovery(page, client: httpx.AsyncClient, owner: di
         upstream = await route.fetch(max_redirects=0)
         assert upstream.ok, upstream.status
         committed.update(payload=route.request.post_data_json, receipt=await upstream.json())
-        await page.route(is_poll, interrupt_poll, times=1)
+        if committed['payload']['text'] == note:
+            await page.route(is_poll, interrupt_poll, times=1)
         await route.abort('failed')
 
     async def interrupt_poll(route) -> None:
@@ -437,9 +441,7 @@ async def check_conversation_recovery(page, client: httpx.AsyncClient, owner: di
             page.expect_response(lambda response: is_poll(response.url) and response.status == 503) as failed,
             page.expect_response(lambda response: poll_faulted and is_poll(response.url) and response.ok) as recovered,
         ):
-            async with page.expect_event(
-                'requestfailed', predicate=lambda request: request.url == mutation_url and request.method == 'POST',
-            ) as lost:
+            async with page.expect_event('requestfailed', predicate=is_mutation) as lost:
                 await send.click()
             assert (await lost.value).post_data_json == committed['payload']
             await expect(page.get_by_text('The API could not be reached.', exact=True)).to_be_visible()
@@ -574,6 +576,53 @@ async def check_conversation_recovery(page, client: httpx.AsyncClient, owner: di
     assert parse_qs(urlsplit(response.url).query)['after'] == [str(accepted['sequence'])]
     assert (await response.json())['events'] == []
     await expect(rendered_note).to_have_count(2)
+    await expect(composer).to_have_value('')
+
+    # Edit the draft after polling shows the saved note, with its POST receipt still unconfirmed.
+    pending_text = 'The synthetic restoration checklist records a file count.'
+    edited_text = 'The synthetic restoration checklist records a checksum.'
+    messages = page.locator('.mw-thread .mw-user-message')
+    pending_note = messages.get_by_text(pending_text, exact=True)
+    committed.clear()
+    await page.route(mutation_url, lose_receipt)
+    try:
+        await composer.fill(pending_text)
+        async with page.expect_event('requestfailed', predicate=is_mutation) as lost_edit:
+            await send.click()
+        pending_payload = (await lost_edit.value).post_data_json
+        pending_receipt = committed['receipt']
+        assert pending_payload == committed['payload']
+        assert pending_payload['text'] == pending_text
+        assert pending_payload['expected_revision'] == accepted['revision']
+        await expect(page.get_by_text('The API could not be reached.', exact=True)).to_be_visible()
+        await expect(pending_note).to_have_count(1, timeout=12000)
+        await expect(composer).to_have_value(pending_text)
+    finally:
+        await page.unroute(mutation_url, lose_receipt)
+
+    await composer.fill(edited_text)
+    async with page.expect_response(is_post) as edited:
+        await send.click()
+    response = await edited.value
+    edited_payload = response.request.post_data_json
+    assert UUID(edited_payload['request_id']).version == 4
+    assert edited_payload['request_id'] != pending_payload['request_id']
+    assert edited_payload == {
+        **pending_payload, 'text': edited_text, 'request_id': edited_payload['request_id'],
+        'expected_revision': pending_receipt['revision'],
+    }
+    assert response.ok, response.status
+    edited_receipt = await response.json()
+    assert pending_receipt['duplicate'] is edited_receipt['duplicate'] is False
+    pending_event, edited_event = (await owner_events(accepted['sequence']))['events']
+    assert [pending_event['id'], edited_event['id']] == [pending_receipt['id'], edited_receipt['id']]
+    assert pending_event['id'] != edited_event['id']
+    assert [pending_event['correlation_id'], edited_event['correlation_id']] == [
+        pending_payload['request_id'], edited_payload['request_id'],
+    ]
+    assert [pending_event['data']['text'], edited_event['data']['text']] == [pending_text, edited_text]
+    await expect(pending_note).to_have_count(1)
+    await expect(messages.get_by_text(edited_text, exact=True)).to_have_count(1)
     await expect(composer).to_have_value('')
 
 
