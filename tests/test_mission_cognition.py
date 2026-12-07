@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
+from memory.database_models import MissionReviewJob
 from memory.mission_cognition import (
     COGNITION_EVENT, OPEN_EVIDENCE_CONFLICTS, MissionCognition, MissionMutation, _review_projection,
 )
@@ -26,6 +27,8 @@ class MissionCognitionTest(OfflineCase):
 
         async def commit():
             for row in self.pending:
+                if isinstance(row, MissionReviewJob):
+                    continue
                 self.rows.setdefault(row.session_id, []).append({**copy.deepcopy(row.metadata_),
                                                                 "_decision_type": row.decision_type})
             self.pending.clear()
@@ -85,7 +88,8 @@ class MissionCognitionTest(OfflineCase):
         await self.change("context_updated", 1, context={"description": self.brief, "language": "fr"})
 
     def latest(self):
-        return self.rows["one"][-1]["data"]["snapshot"]
+        row = next(row for row in reversed(self.rows["one"]) if row.get("_decision_type") == COGNITION_EVENT)
+        return row["data"]["snapshot"]
 
     def claim(self, request, revision=2, role="planner"):
         return self.store.claim_analysis(
@@ -318,6 +322,67 @@ class MissionCognitionTest(OfflineCase):
         self.assertEqual(stale["data"]["reply_text"], (
             "0 of 1 objectives verified. Prepare a current review plan from the saved inputs."
         ))
+
+    async def test_conversation_progress_reports_blockers_and_replays_the_saved_reply(self):
+        intake = {"state": "evidence_only", "confirmed_revision": None, "defaults": {
+            "model_id": "vendor/model", "profile": "audit", "budget_microusd": 0,
+        }}
+        with patch("memory.mission_context.prepare", AsyncMock(return_value=intake)):
+            await self.store.record_creation(self.db, "one", "owner", uuid.uuid4(), self.brief)
+        await self.db.commit()
+        await self.change("conversation_review_started", 1)
+        self.rows["one"].append({"collection": "evidence", "entity_id": "report", "data": {"id": "report"},
+                                 "sequence": 1, "id": str(uuid.uuid4())})
+        objective_id = self.latest()["objectives"][0]["id"]
+        await self.change("objective_revised", 2, objective={
+            "id": objective_id, "title": self.brief,
+            "criteria": [{"id": "cite", "statement": "Review the retained report", "evidence_references": ["report"]}],
+        })
+        await self.change("review_plan_prepared", 3)
+        task, = self.latest()["review_plan"]["tasks"]
+        await self.change("review_decided", 4, review_id=task["id"], decision="approved")
+
+        async def progress(expected: str, *, request: uuid.UUID | None = None) -> dict:
+            before = self.latest()
+            event = await self.change("conversation_message", before["revision"], request=request, text="Show progress")
+            self.assertEqual(event["data"]["reply"], "review_status")
+            self.assertEqual(event["data"]["reply_text"], f"0 of 1 objectives verified. {expected}")
+            self.assertEqual(self.latest(), {**before, "revision": before["revision"] + 1})
+            return event
+
+        await progress("Check the cited evidence against the unverified objective criteria.")
+        await self.change("objective_check_requested", 6, objective_id=objective_id)
+        await progress("An evidence check is queued.")
+        analysis_request = uuid.uuid4()
+        await self.claim(analysis_request, revision=8)
+        await progress("An evidence check is queued. Model analysis is pending.")
+
+        conflict = {"id": "report-discrepancy", "revision": 1, "disposition": "pending",
+                    "evidence_references": ["report", "register"]}
+        self.rows["one"].append({"collection": "evidence_conflicts", "entity_id": conflict["id"], "data": conflict,
+                                 "sequence": 1, "id": str(uuid.uuid4())})
+        await progress("Prepare a current review plan from the saved inputs. "
+                       "An evidence check is queued. Model analysis is pending.")
+        with patch("memory.mission_cognition.settings.MISSION_REVIEW_QUEUE_ENABLED", True):
+            await self.store.note_evidence_conflict_locked(self.db, "one", "owner", conflict)
+        await self.db.commit()
+        await self.store.fail_analysis("one", "owner", analysis_request, "timeout", unknown=True)
+
+        request = uuid.uuid4()
+        revision = self.latest()["revision"]
+        original = await progress("A replacement review plan is queued. An evidence check is queued. "
+                                  "Model usage is unknown and needs reconciliation.", request=request)
+        with self.assertRaises(HTTPException) as forbidden:
+            await self.change("conversation_message", revision, owner="other", request=request, text="Show progress")
+        self.assertEqual(forbidden.exception.status_code, 404)
+
+        with patch("llm.engagement_budget.reconciled_analysis_attempt", AsyncMock(return_value=None)):
+            await self.change("analysis_reconciled", self.latest()["revision"], analysis_request_id=analysis_request)
+        await progress("A replacement review plan is queued. An evidence check is queued.")
+        row_count = len(self.rows["one"])
+        replay = await self.change("conversation_message", revision, request=request, text="Show progress")
+        self.assertEqual(replay, {**original, "duplicate": True})
+        self.assertEqual(len(self.rows["one"]), row_count)
 
     async def test_local_review_plan_preserves_prerequisites_and_needs_no_model(self):
         with self.assertRaises(HTTPException):

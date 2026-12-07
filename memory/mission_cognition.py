@@ -673,7 +673,8 @@ def _completion_blockers(snapshot: dict, objectives: list[dict], plan: dict | No
     return blockers
 
 
-def _review_status_guidance(snapshot: dict, plan: dict | None, objectives_unverified: bool) -> list[str]:
+def _review_status_guidance(snapshot: dict, plan: dict | None, objectives_unverified: bool,
+                            *, objective_check_queued: bool) -> list[str]:
     if not plan or plan["status"] != "current":
         rebuild = snapshot.get("review_rebuild") or {}
         if plan and rebuild.get("status") == "queued" and rebuild.get("plan_id") == plan["id"]:
@@ -692,9 +693,7 @@ def _review_status_guidance(snapshot: dict, plan: dict | None, objectives_unveri
         guidance.append("Address the rejected steps or requested revisions in Review decisions.")
     if any(task["status"] == "awaiting_review" for task in tasks):
         guidance.append("The current review plan has decisions awaiting your review.")
-    if any(check["status"] == "queued" for check in snapshot.get("objective_checks", {}).values()):
-        guidance.append("An evidence check is queued.")
-    if objectives_unverified and not guidance:
+    if objectives_unverified and not objective_check_queued and not guidance:
         guidance.append("Check the cited evidence against the unverified objective criteria.")
     return guidance
 
@@ -1733,12 +1732,22 @@ class MissionCognition:
         if text.casefold().rstrip(" .?!") in mission_context.STATUS_QUESTIONS:
             goals = await self._current_objectives(db, sid, owner, snapshot["objectives"])
             verified = sum(goal["status"] == "verified" for goal in goals)
+            objective_check_queued = any(check["status"] == "queued"
+                                         for check in snapshot.get("objective_checks", {}).values())
             reply = [f"{verified} of {len(goals)} objectives verified."]
             if intake["confirmed_revision"] is None:
                 reply.append("The review is awaiting your confirmation.")
             else:
                 plan = await self._current_review_plan(db, sid, owner, snapshot, goals)
-                reply.extend(_review_status_guidance(snapshot, plan, verified < len(goals)))
+                reply.extend(_review_status_guidance(snapshot, plan, verified < len(goals),
+                                                    objective_check_queued=objective_check_queued))
+            if objective_check_queued:
+                reply.append("An evidence check is queued.")
+            analysis_status = (snapshot.get("analysis_request") or {}).get("status")
+            if analysis_status == "pending":
+                reply.append("Model analysis is pending.")
+            elif analysis_status == "unknown":
+                reply.append("Model usage is unknown and needs reconciliation.")
             return {**change, "reply": "review_status", "reply_text": " ".join(reply)}
         title = mission_context.objective_revision(text)
         if title is not None:
