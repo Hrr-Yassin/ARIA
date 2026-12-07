@@ -51,7 +51,8 @@ let refreshPending = false
 let eventTimer: number | undefined
 let eventRead: AbortController | undefined
 let eventLog: { records: HTMLElement; cursor: number; hasMore: boolean; loading: boolean } | undefined
-let retry: { signature: string; id: string; expected: number } | null = null
+let retry: { signature: string; id: string } | null = null
+let conversationRetry: { signature: string; id: string; expected: number } | null = null
 let openingRetry: { text: string; id: string } | null = null
 let draft = ''
 let returnFocus: HTMLElement | null = null
@@ -180,6 +181,7 @@ async function loadMissions() {
 async function choose(id: string, historyMode: 'push' | 'replace' | 'none' = 'push') {
   window.clearTimeout(eventTimer)
   eventRead?.abort()
+  eventRead = undefined
   missionScope.abort()
   panelScope.abort()
   missionScope = new AbortController()
@@ -190,6 +192,7 @@ async function choose(id: string, historyMode: 'push' | 'replace' | 'none' = 'pu
   snapshot = null
   draft = ''
   retry = null
+  conversationRetry = null
   actionPending = false
   refreshPending = false
   feedNotice.hidden = true
@@ -273,8 +276,10 @@ async function readCommittedEvents() {
       if (!scope.signal.aborted && !read.signal.aborted) showError(error)
     } else if (!scope.signal.aborted && !read.signal.aborted) feedNotice.hidden = false
   } finally {
-    eventRead = undefined
-    if (!scope.signal.aborted && pollAgain) scheduleEventRead(delay)
+    if (eventRead === read) {
+      eventRead = undefined
+      if (pollAgain) scheduleEventRead(delay)
+    }
   }
 }
 function renderNav() {
@@ -515,12 +520,15 @@ async function mutate(type: string, data: Json = {}, target: HTMLElement = notic
 async function submitChange(endpoint: string, data: Json, target: HTMLElement, expected: unknown) {
   if (actionPending || refreshPending || typeof expected !== 'number') return false
   const { signal } = missionScope
-  const isNote = endpoint === path() && (data.type === 'conversation_message' || data.type === 'discussion_added')
-  const signature = JSON.stringify(isNote ? [endpoint, data] : [endpoint, expected, data])
-  const matching = retry?.signature === signature
-  const id = matching ? retry!.id : crypto.randomUUID()
-  const expectedRevision = matching ? retry!.expected : expected
-  retry = { signature, id, expected: expectedRevision }
+  const isConversation = endpoint === path() && data.type === 'conversation_message'
+  const signature = JSON.stringify(isConversation ? data : [endpoint, expected, data])
+  const previous = isConversation ? conversationRetry : retry
+  const id = previous?.signature === signature ? previous.id : crypto.randomUUID()
+  // A background snapshot can advance before the browser receives the mutation receipt.
+  const expectedRevision = isConversation && conversationRetry?.signature === signature
+    ? conversationRetry.expected : expected
+  if (isConversation) conversationRetry = { signature, id, expected: expectedRevision }
+  retry = isConversation ? null : { signature, id }
   actionPending = true
   target.hidden = true
   target.textContent = ''
@@ -536,6 +544,7 @@ async function submitChange(endpoint: string, data: Json, target: HTMLElement, e
     snapshot = record
     if (target === editorNotice && editor.open) editor.close()
     retry = null
+    if (isConversation) conversationRetry = null
     if (data.type === 'discussion_added' || (data.type === 'conversation_message' && draft.trim() === data.text)) draft = ''
     render()
     const change = object(result.data)
@@ -549,8 +558,8 @@ async function submitChange(endpoint: string, data: Json, target: HTMLElement, e
     return true
   } catch (error) {
     if (!signal.aborted) {
-      if (!accepted && isNote && error instanceof ApiError &&
-          error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) retry = null
+      if (!accepted && isConversation && error instanceof ApiError &&
+          error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) conversationRetry = null
       showError(error, target)
       if (accepted) target.textContent = 'The change was accepted. Refresh to confirm the current mission.'
     }

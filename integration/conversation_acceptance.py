@@ -13,7 +13,7 @@ from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -132,6 +132,7 @@ async def browser_review(page, client: httpx.AsyncClient, base: str, owner: dict
     await composer.fill('What evidence is missing?')
     await send.click()
     await expect(page.get_by_text('Link retained evidence to an objective before you check it.', exact=False)).to_be_visible()
+    await check_conversation_recovery(page, client, owner, base, sid)
 
     await page.get_by_role('button', name='Pause', exact=True).click()
     await expect(page.get_by_role('button', name='Resume', exact=True)).to_be_visible()
@@ -368,12 +369,212 @@ async def browser_review(page, client: httpx.AsyncClient, base: str, owner: dict
         'checks': ['zero_form_creation', 'owner_saved_scope_binding', 'scope_denial', 'foreign_owner_denial',
                    'linked_scope_sharing_denial', 'evidence_status_reply',
                    'configuration_reuse', 'revision_via_conversation', 'resume_after_postgres_restart', 'live_evidence_and_draft',
+                   'conversation_replay_after_lost_note_response', 'event_poll_recovers_committed_cursor_and_draft',
                    'in_conversation_archive_import', 'archive_catalog_retry_preserves_acknowledgement',
                    'archive_check_reuses_unchanged_approval',
                    'evidence_verified_and_completed', 'completion_outcome_tracks_source_integrity',
                    'reopened_review_recovers_with_fresh_decision_after_restart',
                    'events_and_settings', 'missing_kali_message', 'theme_switch'],
     }
+
+
+async def check_conversation_recovery(page, client: httpx.AsyncClient, owner: dict, base: str, sid: str) -> None:
+    """Exercise R15 and R20 against the owner mutation and event routes."""
+    from playwright.async_api import expect
+
+    path = f'/api/mission/{sid}/cognition'
+    mutation_url = base + path
+    composer = page.get_by_role('textbox', name='Mission message')
+    send = page.get_by_role('button', name='Send', exact=True)
+    interrupted = page.get_by_text('Live updates are interrupted. ARIA will retry.', exact=True)
+    note = 'The synthetic backup register includes a dated restoration entry.'
+    rendered_note = page.locator('.mw-thread .mw-user-message').get_by_text(note, exact=True)
+
+    async def snapshot() -> dict:
+        return (await client.get(path, headers=owner)).raise_for_status().json()
+
+    async def owner_events(after: int) -> dict:
+        return (await client.get(f'{path}/events?after={after}', headers=owner)).raise_for_status().json()
+
+    def is_poll(url: str) -> bool:
+        parsed = urlsplit(url)
+        return parsed.path == path + '/events' and parse_qs(parsed.query).get('limit') == ['1']
+
+    def is_post(response) -> bool:
+        return response.url == mutation_url and response.request.method == 'POST'
+
+    await expect(composer).to_have_value('')
+    async with page.expect_response(
+        lambda response: response.url == mutation_url and response.request.method == 'GET' and response.ok,
+    ) as refreshed:
+        await page.get_by_role('button', name='Refresh', exact=True).click()
+    before = await (await refreshed.value).json()
+    cursor = before['event_cursor']
+    poll_query = {'limit': ['1'], 'after': [str(cursor)]}
+    committed = {}
+    poll_faulted = False
+
+    async def lose_receipt(route) -> None:
+        if route.request.method != 'POST':
+            await route.fallback()
+            return
+        upstream = await route.fetch(max_redirects=0)
+        assert upstream.ok, upstream.status
+        committed.update(payload=route.request.post_data_json, receipt=await upstream.json())
+        await page.route(is_poll, interrupt_poll, times=1)
+        await route.abort('failed')
+
+    async def interrupt_poll(route) -> None:
+        nonlocal poll_faulted
+        poll_faulted = True
+        await route.fulfill(status=503)
+
+    await composer.fill(note)
+    # Match POST separately so that a snapshot GET cannot consume the fault.
+    await page.route(mutation_url, lose_receipt)
+    try:
+        async with (
+            page.expect_response(lambda response: is_poll(response.url) and response.status == 503) as failed,
+            page.expect_response(lambda response: poll_faulted and is_poll(response.url) and response.ok) as recovered,
+        ):
+            async with page.expect_event(
+                'requestfailed', predicate=lambda request: request.url == mutation_url and request.method == 'POST',
+            ) as lost:
+                await send.click()
+            assert (await lost.value).post_data_json == committed['payload']
+            await expect(page.get_by_text('The API could not be reached.', exact=True)).to_be_visible()
+            await expect(composer).to_have_value(note)
+            await expect(rendered_note).to_have_count(0)
+            payload, receipt = committed['payload'], committed['receipt']
+            assert payload == {
+                'type': 'conversation_message', 'text': note, 'request_id': payload['request_id'],
+                'expected_revision': before['revision'],
+            }
+            assert UUID(payload['request_id']).version == 4
+            assert receipt['duplicate'] is False and receipt['correlation_id'] == payload['request_id']
+            event_page = await owner_events(cursor)
+            saved_event, = event_page['events']
+            assert saved_event == {key: value for key, value in receipt.items() if key != 'duplicate'}
+            assert saved_event['sequence'] == event_page['cursor'] == cursor + 1
+            assert saved_event['revision'] == before['revision'] + 1
+            assert saved_event['data'] == {'text': note, 'reply': 'note_saved'}
+            current = await snapshot()
+            assert (current['revision'], current['event_cursor']) == (saved_event['revision'], saved_event['sequence'])
+            assert parse_qs(urlsplit((await failed.value).url).query) == poll_query
+            await expect(interrupted).to_be_visible()
+            await expect(rendered_note).to_have_count(0)
+            await expect(composer).to_have_value(note)
+
+        response = await recovered.value
+        assert parse_qs(urlsplit(response.url).query) == poll_query
+        assert await response.json() == event_page
+        await expect(interrupted).to_be_hidden()
+        await expect(rendered_note).to_have_count(1)
+        await expect(composer).to_have_value(note)
+    finally:
+        await page.unroute(mutation_url, lose_receipt)
+        await page.unroute(is_poll, interrupt_poll)
+
+    async with page.expect_response(is_post) as replay:
+        await send.click()
+    response = await replay.value
+    assert response.ok and response.request.post_data_json == payload
+    assert await response.json() == {**receipt, 'duplicate': True}
+    await expect(composer).to_have_value('')
+    await expect(rendered_note).to_have_count(1)
+    assert await owner_events(cursor) == event_page
+
+    # Make the next deliberate submission stale at the server, after the browser binds its revision.
+    poll_held = asyncio.Event()
+    release_poll = asyncio.Event()
+
+    async def hold_poll(route) -> None:
+        poll_held.set()
+        await asyncio.wait_for(release_poll.wait(), timeout=10)
+        await route.fallback()
+
+    async def pause_before_post(route) -> None:
+        if route.request.method == 'POST':
+            (await client.post(path, headers=owner, json={
+                'type': 'mission_paused', 'expected_revision': saved_event['revision'], 'request_id': str(uuid4()),
+            })).raise_for_status()
+            await page.route(is_poll, hold_poll, times=1)
+        await route.fallback()
+
+    await page.route(mutation_url, pause_before_post)
+    try:
+        await composer.fill(note)
+        async with page.expect_response(is_post) as refused:
+            await send.click()
+        response = await refused.value
+        deliberate = response.request.post_data_json
+        assert response.status == 409
+        assert deliberate['request_id'] != payload['request_id']
+        assert deliberate == {
+            **payload, 'request_id': deliberate['request_id'], 'expected_revision': saved_event['revision'],
+        }
+        await expect(page.get_by_text('Mission changed. Refresh before applying this change.', exact=True)).to_be_visible()
+        await expect(composer).to_have_value(note)
+        await asyncio.wait_for(poll_held.wait(), timeout=12)
+        await page.get_by_role('button', name='Cancel mission', exact=True).click()
+        dialog = page.get_by_role('dialog')
+        await expect(dialog).to_be_visible()
+        async with page.expect_response(lambda response: is_poll(response.url) and response.ok) as blocked:
+            release_poll.set()
+        response = await blocked.value
+        pause_event, = (await response.json())['events']
+        assert pause_event['type'] == 'mission_paused'
+        async with page.expect_response(lambda response: is_poll(response.url) and response.ok) as after_close:
+            await dialog.get_by_role('button', name='Close dialog').click()
+        response = await after_close.value
+        assert parse_qs(urlsplit(response.url).query)['after'] == [str(saved_event['sequence'])]
+        assert (await response.json())['events'] == [pause_event]
+    finally:
+        release_poll.set()
+        await page.unroute(mutation_url, pause_before_post)
+        await page.unroute(is_poll, hold_poll)
+
+    resume = page.get_by_role('button', name='Resume', exact=True)
+    await expect(resume).to_be_visible(timeout=12000)
+    await expect(composer).to_have_count(0)
+    async with page.expect_response(is_post) as resumed:
+        await resume.click()
+    response = await resumed.value
+    assert response.ok
+    current = await response.json()
+    await expect(composer).to_have_value(note)
+    async with page.expect_response(is_post) as fresh:
+        await send.click()
+    response = await fresh.value
+    assert response.ok
+    submitted = response.request.post_data_json
+    assert submitted['request_id'] not in {payload['request_id'], deliberate['request_id']}
+    assert submitted == {
+        **payload, 'request_id': submitted['request_id'], 'expected_revision': current['revision'],
+    }
+    await expect(composer).to_have_value('')
+    await expect(rendered_note).to_have_count(2)
+    accepted = await response.json()
+    history = await owner_events(cursor)
+    assert [event['type'] for event in history['events']] == [
+        'conversation_message', 'mission_paused', 'mission_resumed', 'conversation_message',
+    ]
+    notes = [event for event in history['events'] if event['type'] == 'conversation_message']
+    assert [event['id'] for event in notes] == [saved_event['id'], accepted['id']]
+    assert [event['correlation_id'] for event in notes] == [payload['request_id'], submitted['request_id']]
+
+    await composer.fill('Unsubmitted draft from the old mission scope.')
+    await page.get_by_role('button', name='New mission', exact=True).click()
+    await expect(page.get_by_role('heading', name='Start an investigation')).to_be_visible()
+    await expect(composer).to_have_value('')
+    await expect(interrupted).to_be_hidden()
+    async with page.expect_response(lambda response: is_poll(response.url) and response.ok) as reopened:
+        await page.get_by_label('Current mission').select_option(sid)
+    response = await reopened.value
+    assert parse_qs(urlsplit(response.url).query)['after'] == [str(accepted['sequence'])]
+    assert (await response.json())['events'] == []
+    await expect(rendered_note).to_have_count(2)
+    await expect(composer).to_have_value('')
 
 
 async def check_archive_mission_switch(page) -> str:
