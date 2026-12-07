@@ -383,6 +383,7 @@ async def check_archive_mission_switch(page) -> str:
     next_brief = 'Review the June backup register for the Acme lab VM.'
     old_brief = 'Review the April backup archive for the Acme lab VM.'
     summary = page.locator('.mw-review-summary')
+    main = page.locator('#mission-content')
     dialog = page.get_by_role('dialog')
     picker = page.get_by_label('Current mission')
 
@@ -452,7 +453,10 @@ async def check_archive_mission_switch(page) -> str:
         release_catalog.set()
         await asyncio.wait_for(catalog_released.wait(), timeout=10)
         await expect(summary.get_by_text(next_brief, exact=True)).to_be_visible()
-        await expect(page.get_by_text(old_brief, exact=False)).to_have_count(0)
+        await expect(main.get_by_text(old_brief, exact=False)).to_have_count(0)
+        old_option = picker.locator(f'option[value="{old_sid}"]')
+        await expect(old_option).to_have_count(1)
+        await expect(old_option).to_be_enabled()
         await expect(page.get_by_text('2 imported, 0 already saved, 0 skipped.', exact=False)).to_have_count(0)
         await expect(page.get_by_text('notes.example.test', exact=False)).to_have_count(0)
         await expect(page.get_by_text('Retained HTTP archive', exact=False)).to_have_count(0)
@@ -489,7 +493,7 @@ async def check_archive_mission_switch(page) -> str:
                 pass
         await page.unroute(old_catalog_get, hold_old_catalog)
 
-    return 'archive_catalog_abort_on_mission_switch'
+    return 'mission_switch_discards_delayed_archive_catalog'
 
 
 async def check_archive_boundary(client: httpx.AsyncClient, owner: dict, foreign: dict, other_capture: str) -> dict:
