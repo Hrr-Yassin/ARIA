@@ -149,12 +149,52 @@ async def browser_review(page, client: httpx.AsyncClient, base: str, owner: dict
     await archives.click()
     await expect(dialog.get_by_text('No saved HTTP archive captures on this page.')).to_be_visible()
     await dialog.get_by_label('HAR file').set_input_files(HAR_FIXTURE)
-    async with page.expect_response(lambda response: response.url.endswith('/traffic/import-har')) as upload:
-        await dialog.get_by_role('button', name='Import HTTP archive').click()
-    imported = await upload.value
-    assert imported.ok, imported.status
-    await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.')).to_be_visible()
-    await expect(dialog.get_by_role('button', name='Check archive integrity')).to_have_count(2)
+    traffic_path = f'/api/mission/{sid}/traffic'
+    traffic_url = lambda url: urlsplit(url).path == traffic_path
+    import_posts = 0
+    catalog_failures = 0
+
+    def record_import_post(req) -> None:
+        nonlocal import_posts
+        if req.method == 'POST' and urlsplit(req.url).path == traffic_path + '/import-har':
+            import_posts += 1
+
+    async def fail_first_catalog_get(route) -> None:
+        nonlocal catalog_failures
+        assert route.request.method == 'GET'
+        catalog_failures += 1
+        await route.fulfill(status=503)
+
+    page.on('request', record_import_post)
+    await page.route(traffic_url, fail_first_catalog_get, times=1)
+    try:
+        async with page.expect_response(lambda response: response.url.endswith('/traffic/import-har')) as upload:
+            await dialog.get_by_role('button', name='Import HTTP archive').click()
+        imported = await upload.value
+        assert imported.ok, imported.status
+        assert import_posts == 1
+        await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.')).to_be_visible()
+        await expect(dialog.get_by_label('HAR file')).to_have_value('')
+        await expect(dialog.get_by_role('alert')).to_be_visible()
+        await expect(dialog.get_by_text('No saved HTTP archive captures on this page.')).to_be_visible()
+        await expect(dialog.get_by_role('button', name='Check archive integrity')).to_have_count(0)
+        assert catalog_failures == 1
+        retry_catalog = dialog.get_by_role('button', name='Load captures', exact=True)
+        await expect(retry_catalog).to_be_visible()
+        async with page.expect_response(
+            lambda response: urlsplit(response.url).path == traffic_path and response.request.method == 'GET'
+        ) as retried:
+            await retry_catalog.click()
+        recovered = await retried.value
+        assert recovered.ok, recovered.status
+        assert import_posts == 1 and catalog_failures == 1
+        await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.')).to_be_visible()
+        await expect(dialog.get_by_role('alert')).to_be_hidden()
+        await expect(retry_catalog).to_have_count(0)
+        await expect(dialog.get_by_role('button', name='Check archive integrity')).to_have_count(2)
+    finally:
+        page.remove_listener('request', record_import_post)
+        await page.unroute(traffic_url, fail_first_catalog_get)
     assert parse_qs(urlsplit(page.url).query)['sid'] == [sid]
     traffic = (await client.get(f'/api/mission/{sid}/traffic', headers=owner)).raise_for_status().json()
     by_method = {item['method']: item for item in traffic['captures']}
@@ -328,7 +368,8 @@ async def browser_review(page, client: httpx.AsyncClient, base: str, owner: dict
         'checks': ['zero_form_creation', 'owner_saved_scope_binding', 'scope_denial', 'foreign_owner_denial',
                    'linked_scope_sharing_denial', 'evidence_status_reply',
                    'configuration_reuse', 'revision_via_conversation', 'resume_after_postgres_restart', 'live_evidence_and_draft',
-                   'in_conversation_archive_import', 'archive_check_reuses_unchanged_approval',
+                   'in_conversation_archive_import', 'archive_catalog_retry_preserves_acknowledgement',
+                   'archive_check_reuses_unchanged_approval',
                    'evidence_verified_and_completed', 'completion_outcome_tracks_source_integrity',
                    'reopened_review_recovers_with_fresh_decision_after_restart',
                    'events_and_settings', 'missing_kali_message', 'theme_switch'],

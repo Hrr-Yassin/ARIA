@@ -880,8 +880,12 @@ function openArchives() {
   const fileInput = input('file')
   fileInput.accept = '.har,application/har+json'
   fileInput.required = true
+  const acknowledgement = el('p', 'subtle')
+  acknowledgement.setAttribute('role', 'status')
+  acknowledgement.hidden = true
   const status = el('p', 'subtle')
   status.setAttribute('role', 'status')
+  status.hidden = true
   const records = el('div', 'mw-records')
   const pagination = el('div', 'mw-actions')
   let cursor = ''
@@ -901,27 +905,35 @@ function openArchives() {
     }
     setBusy(true)
     editorNotice.hidden = true
-    status.textContent = 'Importing archive…'
+    setLiveText(acknowledgement)
+    setLiveText(status, 'Importing archive…')
     try {
-      const result = await request(endpoint + '/import-har', { signal, method: 'POST', archive: file })
-      if (!isOpen()) return false
-      if (!result) throw new Error('The API did not confirm the archive import.')
-      fileInput.value = ''
-      const feedback = `${count(result.imported)} imported, ${count(result.duplicates)} already saved, ${count(result.skipped)} skipped.`
-      return await readCaptures('', feedback)
-    } catch (error) {
-      if (isOpen()) { status.textContent = ''; showError(error, editorNotice) }
-      return false
+      try {
+        const result = await request(endpoint + '/import-har', { signal, method: 'POST', archive: file })
+        if (!isOpen()) return false
+        if (!result) throw new Error('The API did not confirm the archive import.')
+        fileInput.value = ''
+        setLiveText(acknowledgement,
+          `${count(result.imported)} imported, ${count(result.duplicates)} already saved, ${count(result.skipped)} skipped.`)
+      } catch (error) {
+        if (isOpen()) { setLiveText(status); showError(error, editorNotice) }
+        return false
+      }
+      return await fetchCaptures('')
     } finally { setBusy(false) }
-  }), status, records, pagination)
+  }), acknowledgement, status, records, pagination)
 
   function isOpen() { return !signal.aborted && contents.isConnected && editor.open }
+  function setLiveText(node: HTMLElement, value = '') {
+    node.textContent = value
+    node.hidden = !value
+  }
   function setBusy(value: boolean) {
     busy = value
     next.disabled = refresh.disabled = value
     for (const item of records.querySelectorAll('button')) item.disabled = value
   }
-  async function readCaptures(before: string, feedback = '') {
+  async function readCaptures(before: string) {
     const query = new URLSearchParams({ limit: '12' })
     if (before) query.set('before', before)
     const result = await request(endpoint + '?' + query, { signal })
@@ -942,22 +954,27 @@ function openArchives() {
       })))
     records.replaceChildren(...(cards.length ? cards : [empty('No saved HTTP archive captures on this page.')]))
     pagination.replaceChildren(...(cursor ? [next] : []))
-    status.textContent = feedback
+    setLiveText(status)
     return true
+  }
+  async function fetchCaptures(before: string) {
+    editorNotice.hidden = true
+    setLiveText(status, 'Loading captures…')
+    try { return await readCaptures(before) }
+    catch (error) {
+      if (isOpen()) {
+        setLiveText(status)
+        pagination.replaceChildren(refresh, ...(cursor ? [next] : []))
+        showError(error, editorNotice)
+      }
+      return false
+    }
   }
   async function loadCaptures(before = '') {
     if (busy) return
     setBusy(true)
-    editorNotice.hidden = true
-    status.textContent = 'Loading captures…'
-    try { await readCaptures(before) }
-    catch (error) {
-      if (isOpen()) {
-        status.textContent = ''
-        pagination.replaceChildren(refresh, ...(cursor ? [next] : []))
-        showError(error, editorNotice)
-      }
-    } finally { setBusy(false) }
+    try { await fetchCaptures(before) }
+    finally { setBusy(false) }
   }
   dialog('HTTP archives', contents)
   void loadCaptures()
