@@ -8,13 +8,13 @@
       "scope_needs_clarification": false,
       "excerpt": "Determine what the retained cold-store receipt establishes about the recovery. The review covers the cold-store receipt alone. The receipt does not show that the index was restored. Whether the reviewer saw the index is unknown. Keep staff names out of the summary. The review is complete when it quotes the receipt and identifies the unresolved question.",
       "labels": {
-        "intent": [["Determine what the retained cold-store receipt establishes about the recovery"]],
-        "objectives": [["Determine what the retained cold-store receipt establishes about the recovery"]],
-        "stated_facts": [["The receipt does not show that the index was restored"]],
-        "uncertainties": [["Whether the reviewer saw the index is unknown"]],
-        "claimed_scope": [["The review covers the cold-store receipt alone"]],
-        "restrictions": [["Keep staff names out of the summary"]],
-        "success_criteria": [["The review is complete when it quotes the receipt and identifies the unresolved question"]]
+        "intent": [["Determine what the retained cold-store receipt establishes about the recovery", "Determine what the retained cold-store receipt establishes about the recovery."]],
+        "objectives": [["Determine what the retained cold-store receipt establishes about the recovery", "Determine what the retained cold-store receipt establishes about the recovery."]],
+        "stated_facts": [["The receipt does not show that the index was restored", "The receipt does not show that the index was restored."]],
+        "uncertainties": [["Whether the reviewer saw the index is unknown", "Whether the reviewer saw the index is unknown."]],
+        "claimed_scope": [["The review covers the cold-store receipt alone", "The review covers the cold-store receipt alone."]],
+        "restrictions": [["Keep staff names out of the summary", "Keep staff names out of the summary."]],
+        "success_criteria": [["The review is complete when it quotes the receipt and identifies the unresolved question", "The review is complete when it quotes the receipt and identifies the unresolved question."]]
       },
       "clarifications": []
     },
@@ -25,12 +25,12 @@
       "scope_needs_clarification": false,
       "excerpt": "List the document owners in the saved quarterly packet. The February register included the vendor appendix. The signed April boundary supersedes the February register. The current review covers the quarterly packet without its vendor appendix. Report team names only. Accept the list when each listed team is tied to a page number.",
       "labels": {
-        "intent": [["List the document owners in the saved quarterly packet"]],
-        "objectives": [["List the document owners in the saved quarterly packet"]],
-        "stated_facts": [["The February register included the vendor appendix"], ["The signed April boundary supersedes the February register"]],
-        "claimed_scope": [["The current review covers the quarterly packet without its vendor appendix"]],
-        "restrictions": [["Report team names only"]],
-        "success_criteria": [["Accept the list when each listed team is tied to a page number"]]
+        "intent": [["List the document owners in the saved quarterly packet", "List the document owners in the saved quarterly packet."]],
+        "objectives": [["List the document owners in the saved quarterly packet", "List the document owners in the saved quarterly packet."]],
+        "stated_facts": [["The February register included the vendor appendix", "The February register included the vendor appendix."], ["The signed April boundary supersedes the February register", "The signed April boundary supersedes the February register."]],
+        "claimed_scope": [["The current review covers the quarterly packet without its vendor appendix", "The current review covers the quarterly packet without its vendor appendix."]],
+        "restrictions": [["Report team names only", "Report team names only."]],
+        "success_criteria": [["Accept the list when each listed team is tied to a page number", "Accept the list when each listed team is tied to a page number."]]
       },
       "clarifications": []
     },
@@ -41,11 +41,11 @@
       "scope_needs_clarification": true,
       "excerpt": "Prepare an ownership summary from the retained cabinet inventory. Facilities signed the inventory cover sheet. We have not confirmed whether the tenant folders belong in this review. Leave folder contents unopened.",
       "labels": {
-        "intent": [["Prepare an ownership summary from the retained cabinet inventory"]],
-        "objectives": [["Prepare an ownership summary from the retained cabinet inventory"]],
-        "stated_facts": [["Facilities signed the inventory cover sheet"]],
-        "uncertainties": [["We have not confirmed whether the tenant folders belong in this review"]],
-        "restrictions": [["Leave folder contents unopened"]]
+        "intent": [["Prepare an ownership summary from the retained cabinet inventory", "Prepare an ownership summary from the retained cabinet inventory."]],
+        "objectives": [["Prepare an ownership summary from the retained cabinet inventory", "Prepare an ownership summary from the retained cabinet inventory."]],
+        "stated_facts": [["Facilities signed the inventory cover sheet", "Facilities signed the inventory cover sheet."]],
+        "uncertainties": [["We have not confirmed whether the tenant folders belong in this review", "We have not confirmed whether the tenant folders belong in this review."]],
+        "restrictions": [["Leave folder contents unopened", "Leave folder contents unopened."]]
       },
       "clarifications": ["scope", "success_criteria"]
     },
@@ -56,13 +56,13 @@
       "scope_needs_clarification": false,
       "excerpt": "Reconcile the reported all-clear times in the retained incident timeline. Only the evening incident packet is in scope. The duty log puts the all-clear at 19:20. The supervisor's signed handover puts the same all-clear at 20:10. The reason for the difference is unresolved. Use the retained shift roster to identify who wrote each entry. Do not revise the source records.",
       "labels": {
-        "intent": [["Reconcile the reported all-clear times in the retained incident timeline"]],
-        "objectives": [["Reconcile the reported all-clear times in the retained incident timeline"]],
-        "stated_facts": [["The duty log puts the all-clear at 19:20"], ["The supervisor's signed handover puts the same all-clear at 20:10"]],
-        "uncertainties": [["The reason for the difference is unresolved"]],
-        "claimed_scope": [["Only the evening incident packet is in scope"]],
-        "resources": [["Use the retained shift roster to identify who wrote each entry"]],
-        "restrictions": [["Do not revise the source records"]]
+        "intent": [["Reconcile the reported all-clear times in the retained incident timeline", "Reconcile the reported all-clear times in the retained incident timeline."]],
+        "objectives": [["Reconcile the reported all-clear times in the retained incident timeline", "Reconcile the reported all-clear times in the retained incident timeline."]],
+        "stated_facts": [["The duty log puts the all-clear at 19:20", "The duty log puts the all-clear at 19:20."], ["The supervisor's signed handover puts the same all-clear at 20:10", "The supervisor's signed handover puts the same all-clear at 20:10."]],
+        "uncertainties": [["The reason for the difference is unresolved", "The reason for the difference is unresolved."]],
+        "claimed_scope": [["Only the evening incident packet is in scope", "Only the evening incident packet is in scope."]],
+        "resources": [["Use the retained shift roster to identify who wrote each entry", "Use the retained shift roster to identify who wrote each entry."]],
+        "restrictions": [["Do not revise the source records", "Do not revise the source records."]]
       },
       "clarifications": ["success_criteria"]
     },
@@ -73,12 +73,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Draft an index of counterexamples to the closure checklist. The review covers only the three archived desk exercises. The retreat exercise has a signed closure form but no handover entry. Use the archived glossary to expand checklist abbreviations. The index is complete when each counterexample names the checklist item and cites an exercise page.",
       "labels": {
-        "intent": [["Draft an index of counterexamples to the closure checklist"]],
-        "objectives": [["Draft an index of counterexamples to the closure checklist"]],
-        "stated_facts": [["The retreat exercise has a signed closure form but no handover entry"]],
-        "claimed_scope": [["The review covers only the three archived desk exercises"]],
-        "resources": [["Use the archived glossary to expand checklist abbreviations"]],
-        "success_criteria": [["The index is complete when each counterexample names the checklist item and cites an exercise page"]]
+        "intent": [["Draft an index of counterexamples to the closure checklist", "Draft an index of counterexamples to the closure checklist."]],
+        "objectives": [["Draft an index of counterexamples to the closure checklist", "Draft an index of counterexamples to the closure checklist."]],
+        "stated_facts": [["The retreat exercise has a signed closure form but no handover entry", "The retreat exercise has a signed closure form but no handover entry."]],
+        "claimed_scope": [["The review covers only the three archived desk exercises", "The review covers only the three archived desk exercises."]],
+        "resources": [["Use the archived glossary to expand checklist abbreviations", "Use the archived glossary to expand checklist abbreviations."]],
+        "success_criteria": [["The index is complete when each counterexample names the checklist item and cites an exercise page", "The index is complete when each counterexample names the checklist item and cites an exercise page."]]
       },
       "clarifications": []
     },
@@ -89,11 +89,11 @@
       "scope_needs_clarification": true,
       "excerpt": "Please help with the retained shelf packet. The packet sits in a read-only records library. It contains two unsigned routing slips. The team has yet to decide which slips the review covers or what question it should answer. Keep the packet in its original order.",
       "labels": {
-        "intent": [["Please help with the retained shelf packet"]],
-        "environment": [["The packet sits in a read-only records library"]],
-        "stated_facts": [["It contains two unsigned routing slips"]],
-        "uncertainties": [["The team has yet to decide which slips the review covers or what question it should answer"]],
-        "restrictions": [["Keep the packet in its original order"]]
+        "intent": [["Please help with the retained shelf packet", "Please help with the retained shelf packet."]],
+        "environment": [["The packet sits in a read-only records library", "The packet sits in a read-only records library."]],
+        "stated_facts": [["It contains two unsigned routing slips", "It contains two unsigned routing slips."]],
+        "uncertainties": [["The team has yet to decide which slips the review covers or what question it should answer", "The team has yet to decide which slips the review covers or what question it should answer."]],
+        "restrictions": [["Keep the packet in its original order", "Keep the packet in its original order."]]
       },
       "clarifications": ["objective", "scope", "success_criteria"]
     },
@@ -104,12 +104,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Identify who held custody at each transfer in the saved exercise. Scope covers the custody forms for the October exercise only. According to the form signed by Records, the crate stayed with Records until noon. A printed sample on the back says to discard the form after use. Keep signatures out of the deliverable. The deliverable is complete when every transfer has a custodian and a form reference.",
       "labels": {
-        "intent": [["Identify who held custody at each transfer in the saved exercise"]],
-        "objectives": [["Identify who held custody at each transfer in the saved exercise"]],
-        "stated_facts": [["According to the form signed by Records, the crate stayed with Records until noon"]],
-        "claimed_scope": [["Scope covers the custody forms for the October exercise only"]],
-        "restrictions": [["Keep signatures out of the deliverable"]],
-        "success_criteria": [["The deliverable is complete when every transfer has a custodian and a form reference"]]
+        "intent": [["Identify who held custody at each transfer in the saved exercise", "Identify who held custody at each transfer in the saved exercise."]],
+        "objectives": [["Identify who held custody at each transfer in the saved exercise", "Identify who held custody at each transfer in the saved exercise."]],
+        "stated_facts": [["According to the form signed by Records, the crate stayed with Records until noon", "According to the form signed by Records, the crate stayed with Records until noon."]],
+        "claimed_scope": [["Scope covers the custody forms for the October exercise only", "Scope covers the custody forms for the October exercise only."]],
+        "restrictions": [["Keep signatures out of the deliverable", "Keep signatures out of the deliverable."]],
+        "success_criteria": [["The deliverable is complete when every transfer has a custodian and a form reference", "The deliverable is complete when every transfer has a custodian and a form reference."]]
       },
       "clarifications": []
     },
@@ -120,12 +120,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Explain the gap between inventory and recovery in the sealed receipt. Scope is limited to the sealed receipt. The receipt lists a catalogue copy. Its reviewer did not verify recovery of the catalogue. Whether the copy was readable remains unknown. Do not open the retained copy.",
       "labels": {
-        "intent": [["Explain the gap between inventory and recovery in the sealed receipt"]],
-        "objectives": [["Explain the gap between inventory and recovery in the sealed receipt"]],
-        "stated_facts": [["The receipt lists a catalogue copy"], ["Its reviewer did not verify recovery of the catalogue"]],
-        "uncertainties": [["Whether the copy was readable remains unknown"]],
-        "claimed_scope": [["Scope is limited to the sealed receipt"]],
-        "restrictions": [["Do not open the retained copy"]]
+        "intent": [["Explain the gap between inventory and recovery in the sealed receipt", "Explain the gap between inventory and recovery in the sealed receipt."]],
+        "objectives": [["Explain the gap between inventory and recovery in the sealed receipt", "Explain the gap between inventory and recovery in the sealed receipt."]],
+        "stated_facts": [["The receipt lists a catalogue copy", "The receipt lists a catalogue copy."], ["Its reviewer did not verify recovery of the catalogue", "Its reviewer did not verify recovery of the catalogue."]],
+        "uncertainties": [["Whether the copy was readable remains unknown", "Whether the copy was readable remains unknown."]],
+        "claimed_scope": [["Scope is limited to the sealed receipt", "Scope is limited to the sealed receipt."]],
+        "restrictions": [["Do not open the retained copy", "Do not open the retained copy."]]
       },
       "clarifications": ["success_criteria"]
     },
@@ -136,13 +136,13 @@
       "scope_needs_clarification": false,
       "excerpt": "Prepare a chronology of corrections to the retained paper handover. Only the signed cover and correction slips fall within the review. The material is stored in an offline reading room. The fourth slip replaces the third slip's filing date. Use the retained numbering key solely to match slips to the cover. The chronology is ready when it shows the former and replacement dates with their slip numbers.",
       "labels": {
-        "intent": [["Prepare a chronology of corrections to the retained paper handover"]],
-        "objectives": [["Prepare a chronology of corrections to the retained paper handover"]],
-        "environment": [["The material is stored in an offline reading room"]],
-        "stated_facts": [["The fourth slip replaces the third slip's filing date"]],
-        "claimed_scope": [["Only the signed cover and correction slips fall within the review"]],
-        "resources": [["Use the retained numbering key solely to match slips to the cover"]],
-        "success_criteria": [["The chronology is ready when it shows the former and replacement dates with their slip numbers"]]
+        "intent": [["Prepare a chronology of corrections to the retained paper handover", "Prepare a chronology of corrections to the retained paper handover."]],
+        "objectives": [["Prepare a chronology of corrections to the retained paper handover", "Prepare a chronology of corrections to the retained paper handover."]],
+        "environment": [["The material is stored in an offline reading room", "The material is stored in an offline reading room."]],
+        "stated_facts": [["The fourth slip replaces the third slip's filing date", "The fourth slip replaces the third slip's filing date."]],
+        "claimed_scope": [["Only the signed cover and correction slips fall within the review", "Only the signed cover and correction slips fall within the review."]],
+        "resources": [["Use the retained numbering key solely to match slips to the cover", "Use the retained numbering key solely to match slips to the cover."]],
+        "success_criteria": [["The chronology is ready when it shows the former and replacement dates with their slip numbers", "The chronology is ready when it shows the former and replacement dates with their slip numbers."]]
       },
       "clarifications": []
     },
@@ -153,10 +153,10 @@
       "scope_needs_clarification": false,
       "excerpt": "The retained briefing card is the sole item in scope. The card contains a filing stamp and a blank request box. No question has been selected for the review. Keep any later notes on a separate sheet.",
       "labels": {
-        "stated_facts": [["The card contains a filing stamp and a blank request box"]],
-        "uncertainties": [["No question has been selected for the review"]],
-        "claimed_scope": [["The retained briefing card is the sole item in scope"]],
-        "restrictions": [["Keep any later notes on a separate sheet"]]
+        "stated_facts": [["The card contains a filing stamp and a blank request box", "The card contains a filing stamp and a blank request box."]],
+        "uncertainties": [["No question has been selected for the review", "No question has been selected for the review."]],
+        "claimed_scope": [["The retained briefing card is the sole item in scope", "The retained briefing card is the sole item in scope."]],
+        "restrictions": [["Keep any later notes on a separate sheet", "Keep any later notes on a separate sheet."]]
       },
       "clarifications": ["intent", "objective", "success_criteria"]
     },
@@ -167,12 +167,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume. La revue se limite au bordereau. Selon la conservatrice, la présence d’une copie ne démontre pas que le volume a été restauré. La lisibilité de la copie reste inconnue. Ne pas reproduire les noms dans la synthèse.",
       "labels": {
-        "intent": [["Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume"]],
-        "objectives": [["Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume"]],
-        "stated_facts": [["Selon la conservatrice, la présence d’une copie ne démontre pas que le volume a été restauré"]],
-        "uncertainties": [["La lisibilité de la copie reste inconnue"]],
-        "claimed_scope": [["La revue se limite au bordereau"]],
-        "restrictions": [["Ne pas reproduire les noms dans la synthèse"]]
+        "intent": [["Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume", "Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume."]],
+        "objectives": [["Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume", "Préciser ce que le bordereau archivé permet de conclure sur la remise en état du volume."]],
+        "stated_facts": [["Selon la conservatrice, la présence d’une copie ne démontre pas que le volume a été restauré", "Selon la conservatrice, la présence d’une copie ne démontre pas que le volume a été restauré."]],
+        "uncertainties": [["La lisibilité de la copie reste inconnue", "La lisibilité de la copie reste inconnue."]],
+        "claimed_scope": [["La revue se limite au bordereau", "La revue se limite au bordereau."]],
+        "restrictions": [["Ne pas reproduire les noms dans la synthèse", "Ne pas reproduire les noms dans la synthèse."]]
       },
       "clarifications": ["success_criteria"]
     },
@@ -183,12 +183,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Identifier les services responsables dans le dossier de passation conservé. Le registre de mai incluait les annexes de formation. La décision signée en juin remplace ce registre. Le périmètre actuel couvre uniquement les fiches de passation de juin. Masquer les initiales manuscrites. La liste sera complète si chaque service est associé à un numéro de fiche.",
       "labels": {
-        "intent": [["Identifier les services responsables dans le dossier de passation conservé"]],
-        "objectives": [["Identifier les services responsables dans le dossier de passation conservé"]],
-        "stated_facts": [["Le registre de mai incluait les annexes de formation"], ["La décision signée en juin remplace ce registre"]],
-        "claimed_scope": [["Le périmètre actuel couvre uniquement les fiches de passation de juin"]],
-        "restrictions": [["Masquer les initiales manuscrites"]],
-        "success_criteria": [["La liste sera complète si chaque service est associé à un numéro de fiche"]]
+        "intent": [["Identifier les services responsables dans le dossier de passation conservé", "Identifier les services responsables dans le dossier de passation conservé."]],
+        "objectives": [["Identifier les services responsables dans le dossier de passation conservé", "Identifier les services responsables dans le dossier de passation conservé."]],
+        "stated_facts": [["Le registre de mai incluait les annexes de formation", "Le registre de mai incluait les annexes de formation."], ["La décision signée en juin remplace ce registre", "La décision signée en juin remplace ce registre."]],
+        "claimed_scope": [["Le périmètre actuel couvre uniquement les fiches de passation de juin", "Le périmètre actuel couvre uniquement les fiches de passation de juin."]],
+        "restrictions": [["Masquer les initiales manuscrites", "Masquer les initiales manuscrites."]],
+        "success_criteria": [["La liste sera complète si chaque service est associé à un numéro de fiche", "La liste sera complète si chaque service est associé à un numéro de fiche."]]
       },
       "clarifications": []
     },
@@ -199,12 +199,12 @@
       "scope_needs_clarification": true,
       "excerpt": "Dresser un relevé des responsabilités à partir du catalogue conservé. Le service des archives a signé la page de garde. On ignore si les boîtes prêtées relèvent du périmètre de la revue. Consulter les notices sans ouvrir les boîtes. Le relevé sera accepté si chaque attribution cite la notice correspondante.",
       "labels": {
-        "intent": [["Dresser un relevé des responsabilités à partir du catalogue conservé"]],
-        "objectives": [["Dresser un relevé des responsabilités à partir du catalogue conservé"]],
-        "stated_facts": [["Le service des archives a signé la page de garde"]],
-        "uncertainties": [["On ignore si les boîtes prêtées relèvent du périmètre de la revue"]],
-        "restrictions": [["Consulter les notices sans ouvrir les boîtes"]],
-        "success_criteria": [["Le relevé sera accepté si chaque attribution cite la notice correspondante"]]
+        "intent": [["Dresser un relevé des responsabilités à partir du catalogue conservé", "Dresser un relevé des responsabilités à partir du catalogue conservé."]],
+        "objectives": [["Dresser un relevé des responsabilités à partir du catalogue conservé", "Dresser un relevé des responsabilités à partir du catalogue conservé."]],
+        "stated_facts": [["Le service des archives a signé la page de garde", "Le service des archives a signé la page de garde."]],
+        "uncertainties": [["On ignore si les boîtes prêtées relèvent du périmètre de la revue", "On ignore si les boîtes prêtées relèvent du périmètre de la revue."]],
+        "restrictions": [["Consulter les notices sans ouvrir les boîtes", "Consulter les notices sans ouvrir les boîtes."]],
+        "success_criteria": [["Le relevé sera accepté si chaque attribution cite la notice correspondante", "Le relevé sera accepté si chaque attribution cite la notice correspondante."]]
       },
       "clarifications": ["scope"]
     },
@@ -215,13 +215,13 @@
       "scope_needs_clarification": false,
       "excerpt": "Comparer les heures de réouverture dans la chronologie d’incident conservée. Seuls les comptes rendus du matin sont concernés. Le cahier d’accueil situe la réouverture à 08 h 40. Le procès-verbal de permanence situe la même réouverture à 09 h 15. Le décalage entre les deux relevés demeure inexpliqué. Reporter les deux heures sans modifier les originaux. La comparaison est terminée quand chaque heure est attribuée à son document.",
       "labels": {
-        "intent": [["Comparer les heures de réouverture dans la chronologie d’incident conservée"]],
-        "objectives": [["Comparer les heures de réouverture dans la chronologie d’incident conservée"]],
-        "stated_facts": [["Le cahier d’accueil situe la réouverture à 08 h 40"], ["Le procès-verbal de permanence situe la même réouverture à 09 h 15"]],
-        "uncertainties": [["Le décalage entre les deux relevés demeure inexpliqué"]],
-        "claimed_scope": [["Seuls les comptes rendus du matin sont concernés"]],
-        "restrictions": [["Reporter les deux heures sans modifier les originaux"]],
-        "success_criteria": [["La comparaison est terminée quand chaque heure est attribuée à son document"]]
+        "intent": [["Comparer les heures de réouverture dans la chronologie d’incident conservée", "Comparer les heures de réouverture dans la chronologie d’incident conservée."]],
+        "objectives": [["Comparer les heures de réouverture dans la chronologie d’incident conservée", "Comparer les heures de réouverture dans la chronologie d’incident conservée."]],
+        "stated_facts": [["Le cahier d’accueil situe la réouverture à 08 h 40", "Le cahier d’accueil situe la réouverture à 08 h 40."], ["Le procès-verbal de permanence situe la même réouverture à 09 h 15", "Le procès-verbal de permanence situe la même réouverture à 09 h 15."]],
+        "uncertainties": [["Le décalage entre les deux relevés demeure inexpliqué", "Le décalage entre les deux relevés demeure inexpliqué."]],
+        "claimed_scope": [["Seuls les comptes rendus du matin sont concernés", "Seuls les comptes rendus du matin sont concernés."]],
+        "restrictions": [["Reporter les deux heures sans modifier les originaux", "Reporter les deux heures sans modifier les originaux."]],
+        "success_criteria": [["La comparaison est terminée quand chaque heure est attribuée à son document", "La comparaison est terminée quand chaque heure est attribuée à son document."]]
       },
       "clarifications": []
     },
@@ -232,12 +232,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Recenser les contre-exemples à la règle documentaire de clôture. La revue porte exclusivement sur les deux bilans d’exercice conservés. Le bilan du mercredi porte le cachet de clôture mais ne contient aucun relevé de remise. Utiliser le lexique archivé pour déchiffrer les sigles du formulaire. Le recensement est complet si chaque contre-exemple précise la pièce manquante et cite le bilan.",
       "labels": {
-        "intent": [["Recenser les contre-exemples à la règle documentaire de clôture"]],
-        "objectives": [["Recenser les contre-exemples à la règle documentaire de clôture"]],
-        "stated_facts": [["Le bilan du mercredi porte le cachet de clôture mais ne contient aucun relevé de remise"]],
-        "claimed_scope": [["La revue porte exclusivement sur les deux bilans d’exercice conservés"]],
-        "resources": [["Utiliser le lexique archivé pour déchiffrer les sigles du formulaire"]],
-        "success_criteria": [["Le recensement est complet si chaque contre-exemple précise la pièce manquante et cite le bilan"]]
+        "intent": [["Recenser les contre-exemples à la règle documentaire de clôture", "Recenser les contre-exemples à la règle documentaire de clôture."]],
+        "objectives": [["Recenser les contre-exemples à la règle documentaire de clôture", "Recenser les contre-exemples à la règle documentaire de clôture."]],
+        "stated_facts": [["Le bilan du mercredi porte le cachet de clôture mais ne contient aucun relevé de remise", "Le bilan du mercredi porte le cachet de clôture mais ne contient aucun relevé de remise."]],
+        "claimed_scope": [["La revue porte exclusivement sur les deux bilans d’exercice conservés", "La revue porte exclusivement sur les deux bilans d’exercice conservés."]],
+        "resources": [["Utiliser le lexique archivé pour déchiffrer les sigles du formulaire", "Utiliser le lexique archivé pour déchiffrer les sigles du formulaire."]],
+        "success_criteria": [["Le recensement est complet si chaque contre-exemple précise la pièce manquante et cite le bilan", "Le recensement est complet si chaque contre-exemple précise la pièce manquante et cite le bilan."]]
       },
       "clarifications": []
     },
@@ -248,11 +248,11 @@
       "scope_needs_clarification": true,
       "excerpt": "Aidez-nous à relire le dossier conservé. Le dossier se trouve sur un poste de consultation hors ligne. Il contient trois fiches non datées. La question à traiter et les fiches à inclure restent à définir. Respecter l’ordre des pièces.",
       "labels": {
-        "intent": [["Aidez-nous à relire le dossier conservé"]],
-        "environment": [["Le dossier se trouve sur un poste de consultation hors ligne"]],
-        "stated_facts": [["Il contient trois fiches non datées"]],
-        "uncertainties": [["La question à traiter et les fiches à inclure restent à définir"]],
-        "restrictions": [["Respecter l’ordre des pièces"]]
+        "intent": [["Aidez-nous à relire le dossier conservé", "Aidez-nous à relire le dossier conservé."]],
+        "environment": [["Le dossier se trouve sur un poste de consultation hors ligne", "Le dossier se trouve sur un poste de consultation hors ligne."]],
+        "stated_facts": [["Il contient trois fiches non datées", "Il contient trois fiches non datées."]],
+        "uncertainties": [["La question à traiter et les fiches à inclure restent à définir", "La question à traiter et les fiches à inclure restent à définir."]],
+        "restrictions": [["Respecter l’ordre des pièces", "Respecter l’ordre des pièces."]]
       },
       "clarifications": ["objective", "scope", "success_criteria"]
     },
@@ -263,11 +263,11 @@
       "scope_needs_clarification": false,
       "excerpt": "Relever le numéro de version de la fiche de dépôt conservée. Le périmètre se limite au recto de cette fiche. Le modèle imprimé au recto porte la mention « retirer cette feuille du dossier ». La marge de la fiche indique la version 4. Garder le document dans sa chemise.",
       "labels": {
-        "intent": [["Relever le numéro de version de la fiche de dépôt conservée"]],
-        "objectives": [["Relever le numéro de version de la fiche de dépôt conservée"]],
-        "stated_facts": [["La marge de la fiche indique la version 4"]],
-        "claimed_scope": [["Le périmètre se limite au recto de cette fiche"]],
-        "restrictions": [["Garder le document dans sa chemise"]]
+        "intent": [["Relever le numéro de version de la fiche de dépôt conservée", "Relever le numéro de version de la fiche de dépôt conservée."]],
+        "objectives": [["Relever le numéro de version de la fiche de dépôt conservée", "Relever le numéro de version de la fiche de dépôt conservée."]],
+        "stated_facts": [["La marge de la fiche indique la version 4", "La marge de la fiche indique la version 4."]],
+        "claimed_scope": [["Le périmètre se limite au recto de cette fiche", "Le périmètre se limite au recto de cette fiche."]],
+        "restrictions": [["Garder le document dans sa chemise", "Garder le document dans sa chemise."]]
       },
       "clarifications": ["success_criteria"]
     },
@@ -278,12 +278,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée. Les deux pièces constituent tout le périmètre. D’après le procès-verbal, le lot intégral a été restitué. La pièce jointe indique que le lot a été restitué sans les feuillets de contrôle. Personne n’a établi quel constat est le plus récent. Conserver l’attribution de chaque constat.",
       "labels": {
-        "intent": [["Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée"]],
-        "objectives": [["Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée"]],
-        "stated_facts": [["D’après le procès-verbal, le lot intégral a été restitué"], ["La pièce jointe indique que le lot a été restitué sans les feuillets de contrôle"]],
-        "uncertainties": [["Personne n’a établi quel constat est le plus récent"]],
-        "claimed_scope": [["Les deux pièces constituent tout le périmètre"]],
-        "restrictions": [["Conserver l’attribution de chaque constat"]]
+        "intent": [["Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée", "Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée."]],
+        "objectives": [["Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée", "Décrire l’écart entre le procès-verbal de restauration et sa pièce jointe conservée."]],
+        "stated_facts": [["D’après le procès-verbal, le lot intégral a été restitué", "D’après le procès-verbal, le lot intégral a été restitué."], ["La pièce jointe indique que le lot a été restitué sans les feuillets de contrôle", "La pièce jointe indique que le lot a été restitué sans les feuillets de contrôle."]],
+        "uncertainties": [["Personne n’a établi quel constat est le plus récent", "Personne n’a établi quel constat est le plus récent."]],
+        "claimed_scope": [["Les deux pièces constituent tout le périmètre", "Les deux pièces constituent tout le périmètre."]],
+        "restrictions": [["Conserver l’attribution de chaque constat", "Conserver l’attribution de chaque constat."]]
       },
       "clarifications": ["success_criteria"]
     },
@@ -294,12 +294,12 @@
       "scope_needs_clarification": false,
       "excerpt": "Préparer une table de correspondance entre les cotes des inventaires conservés. La revue couvre les deux inventaires de la salle de lecture. Le correctif signé remplace les cotes de la première édition. Utiliser la table des abréviations uniquement pour développer les noms de fonds. La table est validable si chaque nouvelle cote renvoie à l’ancienne et à la ligne du correctif.",
       "labels": {
-        "intent": [["Préparer une table de correspondance entre les cotes des inventaires conservés"]],
-        "objectives": [["Préparer une table de correspondance entre les cotes des inventaires conservés"]],
-        "stated_facts": [["Le correctif signé remplace les cotes de la première édition"]],
-        "claimed_scope": [["La revue couvre les deux inventaires de la salle de lecture"]],
-        "resources": [["Utiliser la table des abréviations uniquement pour développer les noms de fonds"]],
-        "success_criteria": [["La table est validable si chaque nouvelle cote renvoie à l’ancienne et à la ligne du correctif"]]
+        "intent": [["Préparer une table de correspondance entre les cotes des inventaires conservés", "Préparer une table de correspondance entre les cotes des inventaires conservés."]],
+        "objectives": [["Préparer une table de correspondance entre les cotes des inventaires conservés", "Préparer une table de correspondance entre les cotes des inventaires conservés."]],
+        "stated_facts": [["Le correctif signé remplace les cotes de la première édition", "Le correctif signé remplace les cotes de la première édition."]],
+        "claimed_scope": [["La revue couvre les deux inventaires de la salle de lecture", "La revue couvre les deux inventaires de la salle de lecture."]],
+        "resources": [["Utiliser la table des abréviations uniquement pour développer les noms de fonds", "Utiliser la table des abréviations uniquement pour développer les noms de fonds."]],
+        "success_criteria": [["La table est validable si chaque nouvelle cote renvoie à l’ancienne et à la ligne du correctif", "La table est validable si chaque nouvelle cote renvoie à l’ancienne et à la ligne du correctif."]]
       },
       "clarifications": []
     },
@@ -310,10 +310,10 @@
       "scope_needs_clarification": true,
       "excerpt": "Indiquer qui a classé la note de transfert dans le dossier conservé. Le courrier de dépôt attribue le classement au service des collections. Il reste à savoir si la copie destinée au prêteur peut être incluse dans la revue. Les limites de diffusion du relevé restent à préciser.",
       "labels": {
-        "intent": [["Indiquer qui a classé la note de transfert dans le dossier conservé"]],
-        "objectives": [["Indiquer qui a classé la note de transfert dans le dossier conservé"]],
-        "stated_facts": [["Le courrier de dépôt attribue le classement au service des collections"]],
-        "uncertainties": [["Il reste à savoir si la copie destinée au prêteur peut être incluse dans la revue"], ["Les limites de diffusion du relevé restent à préciser"]]
+        "intent": [["Indiquer qui a classé la note de transfert dans le dossier conservé", "Indiquer qui a classé la note de transfert dans le dossier conservé."]],
+        "objectives": [["Indiquer qui a classé la note de transfert dans le dossier conservé", "Indiquer qui a classé la note de transfert dans le dossier conservé."]],
+        "stated_facts": [["Le courrier de dépôt attribue le classement au service des collections", "Le courrier de dépôt attribue le classement au service des collections."]],
+        "uncertainties": [["Il reste à savoir si la copie destinée au prêteur peut être incluse dans la revue", "Il reste à savoir si la copie destinée au prêteur peut être incluse dans la revue."], ["Les limites de diffusion du relevé restent à préciser", "Les limites de diffusion du relevé restent à préciser."]]
       },
       "clarifications": ["scope", "restrictions", "success_criteria"]
     }

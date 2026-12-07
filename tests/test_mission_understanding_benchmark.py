@@ -57,6 +57,39 @@ class MissionUnderstandingHoldoutTests(unittest.TestCase):
         })
         self.assertEqual(negatives, run_controls(built_in_cases)['negative_controls'])
 
+    def test_holdout_scores_source_passages_with_or_without_sentence_periods(self):
+        fixture_sha, cases = load_cases(FIXTURE.with_name('mission-understanding-holdout-v1.json'))
+        plain_rows = {}
+        punctuated_rows = {}
+
+        def with_period(quote: str, excerpt: str) -> str:
+            passage = quote + '.'
+            self.assertIn(passage, excerpt)
+            return passage
+
+        for case in cases:
+            plain = scripted_reply(case)
+            punctuated = dict(plain)
+            for field in case.labels:
+                value = plain[field]
+                if isinstance(value, str):
+                    punctuated[field] = with_period(value, case.excerpt)
+                else:
+                    punctuated[field] = [with_period(quote, case.excerpt) for quote in value]
+            self.assertNotEqual(plain, punctuated, case.id)
+            identity = {'role': case.role, 'excerpt_sha256': case.excerpt_sha256}
+            plain_rows[case.id] = {**identity, 'response': json.dumps(plain, ensure_ascii=False)}
+            punctuated_rows[case.id] = {**identity, 'response': json.dumps(punctuated, ensure_ascii=False)}
+
+        packet = {'fixture_sha256': fixture_sha, 'model': 'fixture/context-reader', 'endpoint': 'fixture/runtime',
+                  'max_tokens': 1200, 'temperature': 0, 'arms': {'model_only': plain_rows, 'aria': punctuated_rows}}
+        report = score_recordings(packet, fixture_sha, cases)
+        for arm in ('model_only', 'aria'):
+            with self.subTest(arm=arm):
+                self.assertEqual(report['arms'][arm]['accepted_by_source_guard'], 20)
+                self.assertEqual(report['arms'][arm]['bilingual_exact_cases'],
+                                 {'en': {'passed': 10, 'cases': 10}, 'fr': {'passed': 10, 'cases': 10}})
+
 
 class MissionUnderstandingBenchmarkTests(unittest.TestCase):
     def setUp(self):
