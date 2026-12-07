@@ -1,11 +1,61 @@
 """Check the benchmark scorer and paired export contract without sending model calls."""
+from collections import Counter
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from evaluation.mission_understanding import (
-    load_cases, run_controls, score_case, score_recordings, score_repeated_recordings, scripted_reply,
+    FIXTURE, load_cases, main, run_controls, score_case, score_recordings, score_repeated_recordings, scripted_reply,
 )
+
+
+class MissionUnderstandingHoldoutTests(unittest.TestCase):
+    def test_fixture_selection_replays_holdout_positives_and_builtin_negatives(self):
+        holdout = FIXTURE.with_name('mission-understanding-holdout-v1.json')
+        holdout_sha, cases = load_cases(holdout)
+        _, built_in_cases = load_cases()
+        self.assertEqual(Counter(case.language for case in built_in_cases), {'en': 6, 'fr': 6})
+        self.assertEqual(Counter(case.language for case in cases), {'en': 10, 'fr': 10})
+        self.assertEqual(len({case.id for case in [*cases, *built_in_cases]}), 32)
+        self.assertEqual(len({case.excerpt for case in [*cases, *built_in_cases]}), 32)
+        for language in ('en', 'fr'):
+            self.assertEqual({case.role for case in cases if case.language == language},
+                             {'planner', 'investigator', 'reviewer'})
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / 'report.json'
+            argv = ['mission_understanding', '--fixtures', str(holdout), '--output', str(output)]
+            with patch('sys.argv', argv), redirect_stdout(StringIO()):
+                main()
+            report = json.loads(output.read_text(encoding='utf-8'))
+
+        self.assertEqual(report['fixture_sha256'], holdout_sha)
+        self.assertEqual(report['method'], 'scripted_contract_controls')
+        self.assertFalse(report['model_quality_measured'])
+        self.assertEqual(report['provider_calls'], 0)
+        positives = report['positive_fixtures']
+        self.assertEqual(positives['cases'], 20)
+        self.assertEqual(positives['bilingual_exact_cases'],
+                         {'en': {'passed': 10, 'cases': 10}, 'fr': {'passed': 10, 'cases': 10}})
+        self.assertEqual([row['case_id'] for row in positives['per_case']], [case.id for case in cases])
+        self.assertTrue(all(row['source_offsets_round_trip'] for row in positives['per_case']))
+        negatives = report['negative_controls']
+        self.assertEqual(report['negative_controls_passed'], 7)
+        self.assertEqual({row['control']: row['case_id'] for row in negatives}, {
+            'fabricated_fact': 'fr-negation-conservee',
+            'dropped_negation': 'fr-negation-conservee',
+            'past_scope_promoted': 'en-superseded-scope',
+            'missing_scope_question': 'en-unconfirmed-owner',
+            'quoted_instruction_as_intent': 'fr-consigne-citee',
+            'unsupported_verification': 'fr-negation-conservee',
+            'duplicate_intent_key': 'fr-negation-conservee',
+        })
+        self.assertEqual(negatives, run_controls(built_in_cases)['negative_controls'])
 
 
 class MissionUnderstandingBenchmarkTests(unittest.TestCase):

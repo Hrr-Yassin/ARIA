@@ -132,13 +132,15 @@ def summarize(rows: list[dict]) -> dict:
 
 
 def run_controls(cases: list[Case]) -> dict:
-    keyed = {case.id: case for case in cases}
+    """Replay selected positive cases and the built-in negative controls."""
     positives = []
     for case in cases:
         raw = json.dumps(scripted_reply(case), ensure_ascii=False)
         extraction = read_extraction(raw, case.excerpt)
         restored = restore_extraction(extraction_spans(extraction, case.excerpt), case.excerpt)
         positives.append({**score_case(case, raw), 'source_offsets_round_trip': extraction == restored})
+    _, built_in_cases = load_cases()
+    keyed = {case.id: case for case in built_in_cases}
     negation = keyed['fr-negation-conservee']
     revoked = keyed['en-superseded-scope']
     ambiguous = keyed['en-unconfirmed-owner']
