@@ -376,6 +376,126 @@ async def browser_review(page, client: httpx.AsyncClient, base: str, owner: dict
     }
 
 
+async def check_archive_mission_switch(page) -> str:
+    """Exercise R14: switching missions while an archive catalog read is held aborts stale state."""
+    from playwright.async_api import Error as PlaywrightError, expect
+
+    next_brief = 'Review the June backup register for the Acme lab VM.'
+    old_brief = 'Review the April backup archive for the Acme lab VM.'
+    summary = page.locator('.mw-review-summary')
+    main = page.locator('#mission-content')
+    dialog = page.get_by_role('dialog')
+    picker = page.get_by_label('Current mission')
+
+    async def open_active_review(brief: str) -> str:
+        await page.get_by_role('button', name='New mission').click()
+        composer = page.get_by_role('textbox', name='Mission message')
+        await composer.fill(brief)
+        async with page.expect_response(lambda response: response.url.endswith('/api/mission/cognition/conversations')) as post:
+            await page.get_by_role('button', name='Send', exact=True).click()
+        created = await post.value
+        assert created.status == 201, await created.text()
+        sid = (await created.json())['session_id']
+        await expect(summary.get_by_text('Acme Lab VM · Saved scope reference')).to_be_visible()
+        await page.get_by_role('button', name='Confirm and start review').click()
+        await expect(page.get_by_role('heading', name='Review progress')).to_be_visible()
+        return sid
+
+    next_sid = await open_active_review(next_brief)
+    old_sid = await open_active_review(old_brief)
+    await picker.select_option(next_sid)
+    await expect(summary.get_by_text(next_brief, exact=True)).to_be_visible()
+    await picker.select_option(old_sid)
+    await expect(summary.get_by_text(old_brief, exact=True)).to_be_visible()
+
+    await page.get_by_role('button', name='HTTP archives', exact=True).click()
+    await expect(dialog.get_by_text('No saved HTTP archive captures on this page.')).to_be_visible()
+    await dialog.get_by_label('HAR file').set_input_files(HAR_FIXTURE)
+
+    old_traffic_path = f'/api/mission/{old_sid}/traffic'
+    catalog_held = asyncio.Event()
+    release_catalog = asyncio.Event()
+    catalog_released = asyncio.Event()
+
+    def old_catalog_get(url: str) -> bool:
+        return urlsplit(url).path == old_traffic_path
+
+    async def hold_old_catalog(route) -> None:
+        if route.request.method != 'GET':
+            await route.continue_()
+            return
+        catalog_held.set()
+        try:
+            await asyncio.wait_for(release_catalog.wait(), timeout=10)
+            try:
+                await route.continue_()
+            except PlaywrightError:
+                pass
+        finally:
+            catalog_released.set()
+
+    await page.route(old_catalog_get, hold_old_catalog, times=1)
+    try:
+        async with page.expect_response(lambda response: response.url.endswith(old_traffic_path + '/import-har')) as upload:
+            await dialog.get_by_role('button', name='Import HTTP archive').click()
+        imported = await upload.value
+        assert imported.ok, imported.status
+        await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.')).to_be_visible()
+        await asyncio.wait_for(catalog_held.wait(), timeout=10)
+        await expect(dialog).to_be_visible()
+
+        await page.go_back()
+        await expect(dialog).to_be_hidden()
+        assert parse_qs(urlsplit(page.url).query)['sid'] == [next_sid]
+        await expect(picker).to_have_value(next_sid)
+        await expect(summary.get_by_text(next_brief, exact=True)).to_be_visible()
+
+        release_catalog.set()
+        await asyncio.wait_for(catalog_released.wait(), timeout=10)
+        await expect(summary.get_by_text(next_brief, exact=True)).to_be_visible()
+        await expect(main.get_by_text(old_brief, exact=False)).to_have_count(0)
+        old_option = picker.locator(f'option[value="{old_sid}"]')
+        await expect(old_option).to_have_count(1)
+        await expect(old_option).to_be_enabled()
+        await expect(page.get_by_text('2 imported, 0 already saved, 0 skipped.', exact=False)).to_have_count(0)
+        await expect(page.get_by_text('notes.example.test', exact=False)).to_have_count(0)
+        await expect(page.get_by_text('Retained HTTP archive', exact=False)).to_have_count(0)
+        await expect(dialog).to_be_hidden()
+
+        next_traffic_path = f'/api/mission/{next_sid}/traffic'
+        async with page.expect_response(
+            lambda response: urlsplit(response.url).path == next_traffic_path and response.request.method == 'GET'
+        ) as next_catalog:
+            await page.get_by_role('button', name='HTTP archives', exact=True).click()
+        catalog_response = await next_catalog.value
+        assert catalog_response.ok, catalog_response.status
+        await expect(dialog).to_be_visible()
+        await expect(dialog.get_by_text('No saved HTTP archive captures on this page.')).to_be_visible()
+        await expect(dialog.get_by_role('button', name='Check archive integrity')).to_have_count(0)
+        await expect(dialog.get_by_text('notes.example.test', exact=False)).to_have_count(0)
+        await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.', exact=False)).to_have_count(0)
+        await expect(dialog.get_by_role('alert')).to_be_hidden()
+        await dialog.get_by_label('HAR file').set_input_files(HAR_FIXTURE)
+        async with page.expect_response(lambda response: response.url.endswith(next_traffic_path + '/import-har')) as next_upload:
+            await dialog.get_by_role('button', name='Import HTTP archive').click()
+        next_imported = await next_upload.value
+        assert next_imported.ok, next_imported.status
+        await expect(dialog.get_by_text('2 imported, 0 already saved, 0 skipped.')).to_be_visible()
+        await expect(dialog.get_by_role('button', name='Check archive integrity')).to_have_count(2)
+        await dialog.get_by_role('button', name='Close dialog').click()
+        await expect(dialog).to_be_hidden()
+    finally:
+        release_catalog.set()
+        if catalog_held.is_set():
+            try:
+                await asyncio.wait_for(catalog_released.wait(), timeout=5)
+            except TimeoutError:
+                pass
+        await page.unroute(old_catalog_get, hold_old_catalog)
+
+    return 'mission_switch_discards_delayed_archive_catalog'
+
+
 async def check_archive_boundary(client: httpx.AsyncClient, owner: dict, foreign: dict, other_capture: str) -> dict:
     from memory.database_models import ChatLog, async_session
 
@@ -887,6 +1007,7 @@ async def exercise(url: str, container: str, assets: Path, output: Path, headed:
                     await page.get_by_role('button', name='Sign In').click()
                     result = await browser_review(page, client, base, owner, foreign, output, reference, profile,
                                                   restart_database)
+                    result['checks'].append(await check_archive_mission_switch(page))
                     result['archive_boundaries'] = await check_archive_boundary(
                         client, owner, foreign, result['retained_review']['capture_id'],
                     )
