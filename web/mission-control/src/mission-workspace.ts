@@ -51,7 +51,7 @@ let refreshPending = false
 let eventTimer: number | undefined
 let eventRead: AbortController | undefined
 let eventLog: { records: HTMLElement; cursor: number; hasMore: boolean; loading: boolean } | undefined
-let retry: { signature: string; id: string } | null = null
+let retry: { signature: string; id: string; expected: number } | null = null
 let openingRetry: { text: string; id: string } | null = null
 let draft = ''
 let returnFocus: HTMLElement | null = null
@@ -256,7 +256,7 @@ async function readCommittedEvents() {
   const read = new AbortController()
   eventRead = read
   let delay = 4000
-  let retry = true
+  let pollAgain = true
   try {
     const page = await request(path('/events?limit=1&after=' + previous.event_cursor), { signal: read.signal })
     if (read.signal.aborted || scope.signal.aborted || snapshot !== previous || eventReadBlocked()) return
@@ -269,12 +269,12 @@ async function readCommittedEvents() {
   } catch (error) {
     delay = 8000
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-      retry = false
+      pollAgain = false
       if (!scope.signal.aborted && !read.signal.aborted) showError(error)
     } else if (!scope.signal.aborted && !read.signal.aborted) feedNotice.hidden = false
   } finally {
     eventRead = undefined
-    if (scope.signal.aborted || retry) scheduleEventRead(delay)
+    if (!scope.signal.aborted && pollAgain) scheduleEventRead(delay)
   }
 }
 function renderNav() {
@@ -515,9 +515,12 @@ async function mutate(type: string, data: Json = {}, target: HTMLElement = notic
 async function submitChange(endpoint: string, data: Json, target: HTMLElement, expected: unknown) {
   if (actionPending || refreshPending || typeof expected !== 'number') return false
   const { signal } = missionScope
-  const signature = JSON.stringify([endpoint, expected, data])
-  const id = retry?.signature === signature ? retry.id : crypto.randomUUID()
-  retry = { signature, id }
+  const isNote = endpoint === path() && (data.type === 'conversation_message' || data.type === 'discussion_added')
+  const signature = JSON.stringify(isNote ? [endpoint, data] : [endpoint, expected, data])
+  const matching = retry?.signature === signature
+  const id = matching ? retry!.id : crypto.randomUUID()
+  const expectedRevision = matching ? retry!.expected : expected
+  retry = { signature, id, expected: expectedRevision }
   actionPending = true
   target.hidden = true
   target.textContent = ''
@@ -525,7 +528,7 @@ async function submitChange(endpoint: string, data: Json, target: HTMLElement, e
   let accepted = false
   try {
     const result = await request(endpoint, { signal, method: 'POST',
-      data: { expected_revision: expected, request_id: id, ...data }, timeoutMs: endpoint.endsWith('/analysis') ? 90000 : 12000 })
+      data: { expected_revision: expectedRevision, request_id: id, ...data }, timeoutMs: endpoint.endsWith('/analysis') ? 90000 : 12000 })
     if (!result) throw new Error('The API did not confirm this change.')
     accepted = true
     const record = await fetchSnapshot(signal)
@@ -546,6 +549,8 @@ async function submitChange(endpoint: string, data: Json, target: HTMLElement, e
     return true
   } catch (error) {
     if (!signal.aborted) {
+      if (!accepted && isNote && error instanceof ApiError &&
+          error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) retry = null
       showError(error, target)
       if (accepted) target.textContent = 'The change was accepted. Refresh to confirm the current mission.'
     }
