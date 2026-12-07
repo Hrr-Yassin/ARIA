@@ -661,7 +661,7 @@ class TeamTasks(OfflineCase):
     async def test_dependent_analysis_keeps_prior_claims_for_its_challenge(self):
         from config.settings import settings
         from llm.engagement_budget import task_context
-        from llm.pool_manager import LLMPoolManager
+        from llm.pool_manager import KeyState, LLMPoolManager, UserPool
         from llm.saved_review_privacy import validate_review_json
 
         self.saved_observation('receipt')
@@ -687,16 +687,17 @@ class TeamTasks(OfflineCase):
             return {'success': True, 'content': json.dumps({'correlations': [claim]})}
 
         pool = LLMPoolManager()
+        pool._pools['owner'] = UserPool('owner', [KeyState('openrouter', 'fixture', pool.encrypt_key('offline-fixture'))])
         with (
             patch('orchestrator.team_coordinator.team_store', self.store),
             patch('agents.base_agent.pool_manager', pool),
             patch.object(pool, 'refresh_user_keys', AsyncMock()),
-            patch.object(settings, 'LLM_ROUTING', 'local'),
-            patch.object(settings, 'LOCAL_LLM_MODEL', 'offline-fixture'),
+            patch.object(pool, '_reserve_key', AsyncMock(return_value=True)),
+            patch.object(settings, 'LLM_ROUTING', 'cloud'),
             patch('memory.access_scope.owned_session_ids', AsyncMock(return_value=[])),
             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id': 'attempt'})),
             patch('llm.engagement_budget.model_accounting.settle', AsyncMock()),
-            patch('llm.pool_manager.LocalClient.query', side_effect=model),
+            patch('llm.pool_manager.OpenRouterClient.query', side_effect=model),
         ):
             outcome = await TeamCoordinator().run_internal('engagement', 'owner', [dependent])
         self.assertEqual(outcome['states'][dependent], 'analyzed')

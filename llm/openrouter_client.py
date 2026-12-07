@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from config.settings import settings
 from llm.base_llm import BaseLLMClient, usage_metrics, response_schema, output_limit
+from llm.mission_understanding import mission_extraction
 from llm.openrouter_routing import model_aliases, provider_preferences
 from llm.request_metrics import RequestMetrics, token_components
 from llm.saved_review_privacy import prepared_review, saved_review
@@ -180,12 +181,21 @@ class OpenRouterClient(BaseLLMClient):
             except (ValueError, TypeError, KeyError, OverflowError):
                 return timing.finish({'success': False, 'content': '', 'error': 'provider_route_invalid', **metrics})
         accepted_models = model_aliases(self.model, tariff if isinstance(tariff, dict) else None)
+        extraction = mission_extraction.get()
         schema = response_schema.get()
         if schema:
             payload['response_format'] = {'type': 'json_schema', 'json_schema': {
-                'name': 'aria_plan', 'strict': True, 'schema': schema}}
+                'name': 'aria_mission_context' if extraction else 'aria_plan', 'strict': True, 'schema': schema}}
         request_body = {'json': payload}
-        if saved_review.get():
+        if extraction:
+            try:
+                payload['provider'].update(data_collection='deny', zdr=True)
+                request_body = {'content': extraction.wire_body(
+                    payload, url=self.base_url, model=self.model, tariff=tariff)}
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return timing.finish({'success': False, 'content': '',
+                                      'error': 'mission_excerpt_rejected', **metrics})
+        elif saved_review.get():
             prepared = prepared_review.get()
             try:
                 if prepared is None:
@@ -235,7 +245,9 @@ class OpenRouterClient(BaseLLMClient):
         except httpx.TimeoutException:
             result = {"success": False, "content": "", "error": "provider_timeout"}
         except httpx.HTTPStatusError as e:
-            result = {"success": False, "content": "", "error": f"http_{e.response.status_code}"}
+            status = e.response.status_code
+            result = {"success": False, "content": "", "error": f"http_{status}",
+                      "provider_error": {"http_status": status}}
         except Exception:
             result = {"success": False, "content": "", "error": "provider_request_failed"}
         # Legacy latency remains the observed HTTP attempt, not the mission.

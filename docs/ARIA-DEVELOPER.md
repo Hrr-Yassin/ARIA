@@ -1,6 +1,6 @@
 # ARIA Guide for AI Developers
 
-Read this before changing ARIA. The project supports a human researcher working with saved security evidence, bounded services, and reviewed findings. Keep the user's objective, the application's authority, and the strength of the evidence visible throughout the change. [Repository instructions](../AGENTS.md) · [Project guide](ARIA-GUIDE.md)
+Read this before changing ARIA. The project supports evidence-driven cybersecurity investigation and reasoning under human control. The vNext architecture connects the conversation, objectives, evidence, and durable event history. [vNext architecture and migration](ARIA-VNEXT.md) Keep the user's objective, the application's authority, and the strength of the evidence visible throughout the change. [Repository instructions](../AGENTS.md) · [Project guide](ARIA-GUIDE.md)
 
 ## Awareness
 

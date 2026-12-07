@@ -53,7 +53,7 @@ async def main():
                 await login(); results['login_and_restore']='passed'
                 await expect(page.locator('#goal-select')).to_have_value('discovery')
                 await expect(page.locator('#mode-select')).to_be_disabled(); results['supported_defaults']='passed'
-                await page.locator('#settings-button').click(); await page.get_by_text('Add new key',exact=True).click(); await page.locator('#new-key-provider').select_option('groq')
+                await page.locator('#settings-button').click(); await page.get_by_text('Add OpenRouter key',exact=True).click()
                 await page.locator('#new-key-value').fill('fixture-key-only'); await page.locator('#new-key-label').fill('Matrix fixture')
                 await page.locator('#new-key-add').click(); await expect(page.locator('#llm-keys-list')).to_contain_text('Matrix fixture')
                 page.once('dialog',accepted); await page.locator('#llm-keys-list').get_by_role('button',name='Delete').click()

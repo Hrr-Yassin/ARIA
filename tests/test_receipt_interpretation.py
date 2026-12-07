@@ -7,11 +7,12 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
+from agents.autonomous_engine import AutonomousEngine, SessionRunState
 from memory.research import ResearchStore, research_store
 from orchestrator.investigation_frontier import Frontier, Response, parse_response
 from orchestrator.reasoning import ProposedHypothesis, empty_state, supervise
 from orchestrator.receipt_interpretation import TEXT, _signals, interpret, personal_records
-from tests.test_web_mapping import ORIGIN, MappingCase
+from tests.test_web_mapping import HOST, ORIGIN, OWNER, SID, MappingCase, html
 
 PRIVATE_KEY = '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----'
 
@@ -224,53 +225,73 @@ class HostileInputTests(unittest.TestCase):
 
 
 class RecordingTests(MappingCase):
-    SITE = {'/': (200, 'text/html', '<a href="/api/c/5">c</a>'), '/api/c/5': (200, 'application/json', json.dumps(PERSON))}
+    ARCHIVE_ERROR = 'Traceback (most recent call last):\n  File "fixture-debug-sentinel.py", line 4\n'
+
+    def retained_run(self):
+        state = SessionRunState(SID, OWNER, 'web_mapping', HOST, 'expert')
+        state.scope_digest = '0' * 64
+        state.frontier = Frontier([ORIGIN + '/archive/status'])
+        source = ORIGIN + '/archive/status'
+        response = reply(self.ARCHIVE_ERROR, status=500, kind='text/plain')
+        state.frontier.record(source, 'initial-receipt', response)
+        state.frontier.record_confirmation('repeat', source, 'second-receipt', response)
+        self.evidence_canonical.update({'initial-receipt': 'source-evidence', 'second-receipt': 'repeat-evidence'})
+        engine = AutonomousEngine()
+        engine._runs[SID] = state
+        return engine, state
 
     async def test_candidates_reach_research_with_catalogued_evidence(self):
-        self.evidence_canonical.clear()
+        engine, state = self.retained_run()
         ingest = AsyncMock(return_value=['h-1'])
-        with self.lab(self.SITE) as lab, patch.object(research_store, 'ingest_candidates', ingest):
-            status = await self.map()
+        with patch.object(research_store, 'ingest_candidates', ingest), \
+                patch('agents.autonomous_engine.execution_authorization.propose', AsyncMock()) as propose:
+            await engine._finalize_observations(state, 'Saved archive observations reviewed')
+        propose.assert_not_awaited()
         sid, owner, scope, items = ingest.await_args.args
-        self.assertEqual((sid, owner, len(scope), [item['category'] for item in items]), ('mapping', 'alice', 64, ['anonymous_data_access']))
-        job = next(job_id for job_id, row in lab.jobs.items() if 'Martin' in row['snapshot']['stdout'])
-        self.assertEqual((items[0]['evidence'][0], len(items[0]['evidence'])), (job, 3))  # then its repeat and control
-        self.assertEqual(status['candidate_record'], {'status': 'recorded', 'recorded': 1, 'rejected_by_supervisor': [],
-                                                      'hypothesis_ids': ['h-1'], 'verification': 'unverified'})
-        facts = [item for item in self.reasoning_records['mapping']['state']['observations'].values()]
-        self.assertIn(('http_response', 'HTTP 200 json', job), [(item['kind'], item['summary'], item['evidence_ref']) for item in facts])
+        self.assertEqual((sid, owner, scope, [item['category'] for item in items]),
+                         (SID, OWNER, state.scope_digest, ['error_disclosure']))
+        self.assertEqual(items[0]['evidence'], ['source-evidence', 'repeat-evidence'])
+        self.assertEqual(state.candidate_record, {'status': 'recorded', 'recorded': 1, 'rejected_by_supervisor': [],
+                                                  'hypothesis_ids': ['h-1'], 'verification': 'unverified'})
+        facts = list(self.reasoning_records[SID]['state']['observations'].values())
+        self.assertIn(('http_response', 'HTTP 500 text', 'source-evidence'),
+                      [(item['kind'], item['summary'], item['evidence_ref']) for item in facts])
         self.assertEqual({item['evidence_ref'] for item in facts}, set(items[0]['evidence']))
-        self.assertNotIn('Martin', json.dumps(status))
+        self.assertNotIn('fixture-debug-sentinel', json.dumps(items))
 
     async def test_an_unavailable_ledger_does_not_change_the_map_and_is_reported(self):
-        with self.lab(self.SITE), patch.object(research_store, 'ingest_candidates', AsyncMock(side_effect=HTTPException(503, 'private-detail'))):
-            status = await self.map()
-        self.assertEqual((status['run_state'], status['candidate_record']), ('completed', {'status': 'unavailable', 'recorded': 0}))
-        self.assertNotIn('private-detail', json.dumps(status))
+        engine, state = self.retained_run()
+        before = state.frontier.surface()
+        with patch.object(research_store, 'ingest_candidates', AsyncMock(side_effect=HTTPException(503, 'private-detail'))):
+            await engine._finalize_observations(state, 'Saved archive observations reviewed')
+        self.assertEqual((state.run_state, state.candidate_record), ('completed', {'status': 'unavailable', 'recorded': 0}))
+        self.assertEqual(state.frontier.surface(), before)
+        self.assertNotIn('private-detail', json.dumps(state.candidate_record))
 
     async def test_a_step_budget_also_keeps_what_was_found(self):
-        # A candidate that needs no further request is recorded now; one waiting for its control is not.
+        # A passive signal can be catalogued immediately; a pending verification stays unconfirmed.
         ingest = AsyncMock(return_value=['h-1'])
-        site = {**self.SITE, '/k.txt': (200, 'text/plain', PRIVATE_KEY),
-                '/': (200, 'text/html', '<a href="/k.txt">k</a><a href="/api/c/5">c</a>' + ''.join(f'<a href="/z{n}y">z</a>' for n in range(9)))}
-        with self.lab(site), patch.object(research_store, 'ingest_candidates', ingest):
-            status = await self.map(steps=9)
+        site = {'/': html('/docs/config', '/docs/status'), '/docs/config': (200, 'text/plain', PRIVATE_KEY),
+                '/docs/status': (500, 'text/plain', self.ARCHIVE_ERROR)}
+        with self.lab(site) as lab, patch.object(research_store, 'ingest_candidates', ingest), \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', '/docs/config', '/docs/status', steps=3)
         self.assertEqual(status['reason_code'], 'step_budget_exhausted')
+        self.assertCountEqual(lab.sent, site)
         self.assertEqual({item['category']: item['confirmation'] for item in status['candidates']},
-                         {'secret_exposure': 'not_applicable', 'anonymous_data_access': 'pending'})
+                         {'secret_exposure': 'not_applicable', 'error_disclosure': 'pending'})
         self.assertEqual([item['category'] for item in ingest.await_args.args[3]], ['secret_exposure'])
         self.assertEqual(status['candidate_record']['status'], 'recorded')
 
     async def test_a_claim_rejected_before_is_not_proposed_again_on_the_same_evidence(self):
         ingest = AsyncMock(return_value=[])
-        from orchestrator.reasoning import claim_key
-        with self.lab(self.SITE) as lab, patch.object(research_store, 'ingest_candidates', ingest), \
-                patch('orchestrator.reasoning.supervise', return_value=(False, ['previously_rejected_without_new_evidence'], .1)):
-            status = await self.map()
+        engine, state = self.retained_run()
+        with patch.object(research_store, 'ingest_candidates', ingest), \
+                patch('orchestrator.reasoning.supervise', return_value=(False, ['previously_rejected_without_new_evidence'], .1)) as supervise:
+            await engine._finalize_observations(state, 'Saved archive observations reviewed')
         self.assertEqual(ingest.await_args.args[3], [])
-        self.assertEqual(status['candidate_record']['rejected_by_supervisor'][0]['challenges'], ['previously_rejected_without_new_evidence'])
-        self.assertTrue(claim_key(status['candidates'][0]['claim']))
-        self.assertTrue(lab.sent)
+        self.assertEqual(state.candidate_record['rejected_by_supervisor'][0]['challenges'], ['previously_rejected_without_new_evidence'])
+        self.assertEqual(supervise.call_args.args[0].evidence_job_ids, ['source-evidence', 'repeat-evidence'])
 
     async def test_identity_is_stable_and_a_decided_candidate_is_left_alone(self):
         store, rows = ResearchStore(), []

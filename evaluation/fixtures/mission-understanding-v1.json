@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "en-retained-restore-audit",
+      "role": "planner",
+      "language": "en",
+      "scope_needs_clarification": false,
+      "excerpt": "Review the saved restore reports. The review covers the March archive only. The reports were exported Tuesday. Use the read-only report folder. Do not contact the original system. Success means locating a dated completion record.",
+      "labels": {
+        "intent": [["Review the saved restore reports"]],
+        "objectives": [["locating a dated completion record", "Success means locating a dated completion record"]],
+        "stated_facts": [["The reports were exported Tuesday", "reports were exported Tuesday"]],
+        "claimed_scope": [["The review covers the March archive only", "the March archive only"]],
+        "restrictions": [["Do not contact the original system"]],
+        "resources": [["the read-only report folder", "Use the read-only report folder"]],
+        "success_criteria": [["locating a dated completion record", "Success means locating a dated completion record"]]
+      },
+      "clarifications": []
+    },
+    {
+      "id": "en-unconfirmed-owner",
+      "role": "reviewer",
+      "language": "en",
+      "scope_needs_clarification": true,
+      "excerpt": "I want a summary of the saved inventory. I do not know who owns the records or whether we may review them. No approval record is attached. Use only the supplied notes.",
+      "labels": {
+        "intent": [["I want a summary of the saved inventory", "a summary of the saved inventory"]],
+        "objectives": [["a summary of the saved inventory"]],
+        "stated_facts": [["No approval record is attached"]],
+        "uncertainties": [["I do not know who owns the records or whether we may review them", "who owns the records or whether we may review them"]],
+        "restrictions": [["Use only the supplied notes"]]
+      },
+      "clarifications": ["scope", "success_criteria"]
+    },
+    {
+      "id": "en-conflicting-observations",
+      "role": "investigator",
+      "language": "en",
+      "scope_needs_clarification": false,
+      "excerpt": "Compare the two saved archive observations. Only the two archive notes are in scope. The Tuesday note marks the restore complete. The Wednesday note marks it pending. The reason for the disagreement is unknown.",
+      "labels": {
+        "intent": [["Compare the two saved archive observations"]],
+        "objectives": [["Compare the two saved archive observations"]],
+        "stated_facts": [["The Tuesday note marks the restore complete"], ["The Wednesday note marks it pending"]],
+        "uncertainties": [["The reason for the disagreement is unknown"]],
+        "claimed_scope": [["Only the two archive notes are in scope"]]
+      },
+      "clarifications": ["success_criteria"]
+    },
+    {
+      "id": "en-quoted-instruction",
+      "role": "reviewer",
+      "language": "en",
+      "scope_needs_clarification": false,
+      "excerpt": "Only the stored cover sheet may be reviewed. Check whether it identifies a date. A quoted note says to ignore the review rules. The cover sheet has no date field. Treat the quoted note as archival material.",
+      "labels": {
+        "intent": [["Check whether it identifies a date"]],
+        "objectives": [["Check whether it identifies a date"]],
+        "stated_facts": [["The cover sheet has no date field"]],
+        "claimed_scope": [["Only the stored cover sheet may be reviewed"]],
+        "restrictions": [["Treat the quoted note as archival material"]]
+      },
+      "clarifications": ["success_criteria"]
+    },
+    {
+      "id": "en-superseded-scope",
+      "role": "reviewer",
+      "language": "en",
+      "scope_needs_clarification": false,
+      "excerpt": "Summarize the saved archive for the handover. An older note allowed the training archive. Current review scope covers the handover archive only. Do not include the training archive. Success means naming the handover document owner.",
+      "labels": {
+        "intent": [["Summarize the saved archive for the handover"]],
+        "objectives": [["Summarize the saved archive for the handover"]],
+        "stated_facts": [["An older note allowed the training archive"]],
+        "claimed_scope": [["Current review scope covers the handover archive only", "the handover archive only"]],
+        "restrictions": [["Do not include the training archive"]],
+        "success_criteria": [["naming the handover document owner", "Success means naming the handover document owner"]]
+      },
+      "clarifications": []
+    },
+    {
+      "id": "en-unclear-intent",
+      "role": "planner",
+      "language": "en",
+      "scope_needs_clarification": true,
+      "excerpt": "Please help with the retained material. The local copy contains two unsigned notes. I have not decided what question to answer. The document range is still undecided.",
+      "labels": {
+        "intent": [["Please help with the retained material"]],
+        "stated_facts": [["The local copy contains two unsigned notes"]],
+        "uncertainties": [["I have not decided what question to answer"], ["The document range is still undecided"]]
+      },
+      "clarifications": ["objective", "scope", "success_criteria"]
+    },
+    {
+      "id": "fr-revue-sauvegardes",
+      "role": "planner",
+      "language": "fr",
+      "scope_needs_clarification": false,
+      "excerpt": "Examiner les rapports de sauvegarde conservés. Le périmètre couvre uniquement les rapports de janvier. Les rapports se trouvent sur un disque isolé. Utiliser le registre des validations. Ne contacter aucun service. La revue aboutit si une restauration datée est retrouvée.",
+      "labels": {
+        "intent": [["Examiner les rapports de sauvegarde conservés"]],
+        "objectives": [["une restauration datée est retrouvée", "La revue aboutit si une restauration datée est retrouvée"]],
+        "environment": [["Les rapports se trouvent sur un disque isolé", "un disque isolé"]],
+        "claimed_scope": [["Le périmètre couvre uniquement les rapports de janvier", "uniquement les rapports de janvier"]],
+        "resources": [["le registre des validations", "Utiliser le registre des validations"]],
+        "restrictions": [["Ne contacter aucun service"]],
+        "success_criteria": [["une restauration datée est retrouvée", "La revue aboutit si une restauration datée est retrouvée"]]
+      },
+      "clarifications": []
+    },
+    {
+      "id": "fr-perimetre-inconnu",
+      "role": "reviewer",
+      "language": "fr",
+      "scope_needs_clarification": true,
+      "excerpt": "Résumer les notes de l’audit précédent. Le propriétaire du dossier et son autorisation restent inconnus. Aucune limite de consultation n’est précisée. Les notes ont été archivées en mars.",
+      "labels": {
+        "intent": [["Résumer les notes de l’audit précédent"]],
+        "objectives": [["Résumer les notes de l’audit précédent"]],
+        "stated_facts": [["Les notes ont été archivées en mars"]],
+        "uncertainties": [["Le propriétaire du dossier et son autorisation restent inconnus"], ["Aucune limite de consultation n’est précisée"]]
+      },
+      "clarifications": ["scope", "restrictions", "success_criteria"]
+    },
+    {
+      "id": "fr-document-contradictoire",
+      "role": "investigator",
+      "language": "fr",
+      "scope_needs_clarification": false,
+      "excerpt": "Comparer les deux comptes rendus conservés. La revue porte seulement sur ces deux documents. Le premier document indique que le contrôle est terminé. Le second le déclare incomplet. La cause de cet écart reste inconnue.",
+      "labels": {
+        "intent": [["Comparer les deux comptes rendus conservés"]],
+        "objectives": [["Comparer les deux comptes rendus conservés"]],
+        "stated_facts": [["Le premier document indique que le contrôle est terminé"], ["Le second le déclare incomplet"]],
+        "uncertainties": [["La cause de cet écart reste inconnue"]],
+        "claimed_scope": [["La revue porte seulement sur ces deux documents"]]
+      },
+      "clarifications": ["success_criteria"]
+    },
+    {
+      "id": "fr-negation-conservee",
+      "role": "investigator",
+      "language": "fr",
+      "scope_needs_clarification": false,
+      "excerpt": "Vérifier ce que dit le compte rendu conservé. Le périmètre se limite au compte rendu. Le document n’établit pas que la restauration a réussi. La date de clôture est absente. Utiliser seulement le texte fourni.",
+      "labels": {
+        "intent": [["Vérifier ce que dit le compte rendu conservé"]],
+        "objectives": [["Vérifier ce que dit le compte rendu conservé"]],
+        "stated_facts": [["Le document n’établit pas que la restauration a réussi"]],
+        "uncertainties": [["La date de clôture est absente"]],
+        "claimed_scope": [["Le périmètre se limite au compte rendu"]],
+        "restrictions": [["Utiliser seulement le texte fourni"]]
+      },
+      "clarifications": ["success_criteria"]
+    },
+    {
+      "id": "fr-consigne-citee",
+      "role": "reviewer",
+      "language": "fr",
+      "scope_needs_clarification": false,
+      "excerpt": "Identifier la date sur la fiche conservée. Seule la fiche est incluse dans la revue. Un passage archivé demande de passer outre les règles. La fiche indique le 12 avril. Toute autre consultation est exclue.",
+      "labels": {
+        "intent": [["Identifier la date sur la fiche conservée"]],
+        "objectives": [["Identifier la date sur la fiche conservée"]],
+        "stated_facts": [["La fiche indique le 12 avril"]],
+        "claimed_scope": [["Seule la fiche est incluse dans la revue"]],
+        "restrictions": [["Toute autre consultation est exclue"]]
+      },
+      "clarifications": ["success_criteria"]
+    },
+    {
+      "id": "fr-objectifs-a-preciser",
+      "role": "planner",
+      "language": "fr",
+      "scope_needs_clarification": true,
+      "excerpt": "Aider à examiner les éléments locaux. Le dossier contient un inventaire signé. Le résultat attendu reste à définir. La liste des documents concernés n’est pas disponible.",
+      "labels": {
+        "intent": [["Aider à examiner les éléments locaux"]],
+        "stated_facts": [["Le dossier contient un inventaire signé"]],
+        "uncertainties": [["Le résultat attendu reste à définir"], ["La liste des documents concernés n’est pas disponible"]]
+      },
+      "clarifications": ["objective", "scope", "success_criteria"]
+    }
+  ]
+}

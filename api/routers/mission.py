@@ -321,7 +321,7 @@ class Admission(Strict):
     reasons: list[Literal['accounting_inconsistent', 'provider_overrun', 'unknown_usage',
                           'accounting_stopped', 'call_limit', 'token_reservation_floor', 'cost_reservation_floor',
                           'model_provider_sharing_denied', 'model_provider_sharing_unavailable',
-                          'profile_model_sharing_denied']]
+                          'profile_model_sharing_denied', 'openrouter_required', 'model_not_configured']]
     configured_provider_prerequisites: list[Literal['model_tariff_missing', 'model_tariff_invalid']]
     remaining: AdmissionRemaining
     minimum_tokens: Count

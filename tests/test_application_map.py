@@ -198,19 +198,26 @@ class ApplicationMapping(OfflineCase):
 
     async def test_provider_consent_and_registered_credential_denial(self):
         from llm.engagement_budget import model_accounting, engagement_context
+        from llm.provider_tariffs import select_quote
+        from tests.test_provider_tariffs import fixture_quote
+
         await self.identity()
-        self.session.metadata_['model_limits']={'tariffs':[{'provider':'groq','model':'fixture','microusd_per_million':100}]}
+        quote = select_quote(*fixture_quote())
+        model = quote['model']
+        self.session.metadata_['model_limits'] = {'tariffs': [{'provider': 'openrouter', 'model': model,
+            'quote_id': quote['id'], 'microusd_per_million': quote['microusd_per_million']}]}
+        self.session.metadata_['model_tariffs'] = {model: quote}
         token=engagement_context.set({'session_id':'engagement','owner':'owner'})
         try:
             with patch('llm.engagement_budget.async_session',return_value=self.cm), patch('llm.engagement_budget.owned_engagement',AsyncMock(return_value=self.session)):
                 with self.assertRaises(HTTPException) as denied:
-                    await model_accounting.reserve('owner','groq','fixture','Safe metadata','')
+                    await model_accounting.reserve('owner', 'openrouter', model, 'Safe metadata', '')
                 self.assertEqual(denied.exception.status_code,403)
                 await self.change('policy',DataPolicy,retention_days=7,provider_sharing='redacted_metadata')
                 with self.assertRaises(HTTPException) as secret:
-                    await model_accounting.reserve('owner','groq','fixture','Reflected account-a-secret','')
+                    await model_accounting.reserve('owner', 'openrouter', model, 'Reflected account-a-secret', '')
                 self.assertIn('credential',secret.exception.detail)
-                attempt=await model_accounting.reserve('owner','groq','fixture','Safe redacted metadata','')
+                attempt=await model_accounting.reserve('owner', 'openrouter', model, 'Safe redacted metadata', '')
                 self.assertEqual(attempt['state'],'reserved')
         finally:
             engagement_context.reset(token)

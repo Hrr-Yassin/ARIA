@@ -391,6 +391,8 @@ def check_capability(scope: dict[str, Any], capability: str, risk: str,
     ``check_operation`` (enforcement) and ``memory.policy_service`` (explanations) both call this,
     so an explanation cannot disagree with what ExecutionAuthorization enforces.
     """
+    if scope.get('review_only'):
+        raise ProfileDenied('review_only', 'This mission is limited to retained information')
     profile = stored_profile(scope)
     if profile is None:
         if scope.get('profile_required'):
@@ -423,15 +425,6 @@ def check_capability(scope: dict[str, Any], capability: str, risk: str,
     return profile
 
 
-def requires_approval(profile: dict[str, Any] | None, risk: str) -> bool:
-    if profile is None:
-        return risk == 'red'
-    level = profile.get('approval', 'sensitive')
-    if level == 'none':
-        return False
-    return level == 'all' or risk == 'red' or (level == 'sensitive' and risk == 'orange')
-
-
 def apply_profile(scope: dict[str, Any], profile: BaseModel, revision: int, owner: str, reason: str,
                   provenance: dict[str, Any] | None = None) -> dict[str, Any]:
     """New scope with the profile stored and its assets made authoritative.
@@ -443,7 +436,8 @@ def apply_profile(scope: dict[str, Any], profile: BaseModel, revision: int, owne
               'changed_at': datetime.now(timezone.utc).isoformat(), 'reason': reason}
     if provenance:
         record['rules_provenance'] = provenance
-    updated = {key: scope[key] for key in ('blocked_typed_capabilities', 'program_policy') if key in scope}
+    updated = {key: scope[key] for key in ('blocked_typed_capabilities', 'program_policy', 'review_only')
+               if key in scope}
     # Once profiled, an engagement can never return to legacy (unprofiled) rules.
     updated.update(targets=data['targets'], exclusions=data['exclusions'], engagement_profile=record,
                    profile_required=True)
@@ -460,7 +454,7 @@ def describe(profile: dict[str, Any] | None, required: bool = False) -> dict[str
         return {'configured': False, 'state': 'profile_required', 'enforced': ['all execution denied'],
                 'warning': 'No authorization profile: every operation is denied until the owner configures one.'}
     if profile is None:
-        return {'configured': False, 'state': 'legacy', 'enforced': ['legacy engagement scope only'],
+        return {'configured': False, 'state': 'legacy', 'enforced': ['legacy scope and per-action approval'],
                 'warning': ('Legacy engagement created before authorization profiles: execution uses its existing '
                             'scope. Configure a profile to migrate; migration cannot be undone.')}
     return {'configured': True, 'state': 'profiled', 'kind': profile['kind'], 'revision': profile['revision'],
@@ -468,7 +462,7 @@ def describe(profile: dict[str, Any] | None, required: bool = False) -> dict[str
                          'exclusions': profile.get('exclusions', []),
                          'permitted_capabilities': profile['permitted_capabilities'],
                          'prohibited_capabilities': profile.get('prohibited_capabilities', []),
-                         'approval': profile['approval'], 'valid_from': profile.get('valid_from'),
+                         'approval': 'all', 'valid_from': profile.get('valid_from'),
                          'valid_until': profile.get('valid_until'), 'schedule': profile.get('schedule', []),
                          'max_operations_per_hour': profile['limits']['max_operations_per_hour'],
                          'max_timeout_seconds': profile['limits']['max_timeout_seconds'],

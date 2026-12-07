@@ -31,6 +31,27 @@ def api_routes() -> set[tuple[str, str]]:
     return {(getattr(route, 'path', ''), method) for route in app.routes for method in getattr(route, 'methods', set()) or set()}
 
 
+def production_sources() -> dict[Path, str]:
+    """Follow the production entries and their local imports, including lazy panels."""
+    entries = [SRC.parent / 'index.html']
+    core = SRC.parent / 'core.html'
+    if core.is_file() and (SRC / 'core.ts').is_file():
+        entries.append(core)
+    pending = [entry.parent / script.lstrip('/') for entry in entries
+               for script in re.findall(r'<script[^>]+src="([^"]+\.ts)"', entry.read_text())]
+    sources = {}
+    while pending:
+        source = pending.pop().resolve()
+        if source in sources:
+            continue
+        content = sources[source] = source.read_text()
+        for target in re.findall(r"(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['\"](\./[^'\"]+)['\"]", content):
+            dependency = (source.parent / target).with_suffix('.ts')
+            if dependency.is_file():
+                pending.append(dependency)
+    return sources
+
+
 class EnumerationContract(OfflineCase):
     def test_contract_lists_equal_backend_definitions(self):
         from api.routers.mission import ErrorOrigin
@@ -75,8 +96,10 @@ class RouteContract(OfflineCase):
         routes = [path for path, _ in api_routes() if path.startswith('/api/')]
         tokenized = [path.strip('/').split('/') for path in routes]
         literals = set()
-        for source in SRC.glob('*.ts'):
-            literals.update(re.findall(r"['`](/api/[^'`$?\s]*)", source.read_text()))
+        sources = production_sources()
+        self.assertTrue({'main.ts', 'mission-workspace.ts'} <= {source.name for source in sources})
+        for content in sources.values():
+            literals.update(re.findall(r"['`](/api/[^'`$?\s]*)", content))
         self.assertGreater(len(literals), 20)
         unmatched = []
         for literal in sorted(literals):
@@ -96,6 +119,15 @@ class RouteContract(OfflineCase):
             if not any(matches(route) for route in tokenized):
                 unmatched.append(literal)
         self.assertEqual(unmatched, [])
+        cognition = '/api/mission/{sid}/cognition'
+        contracts = {(cognition + suffix, method) for suffix, method in (
+            ('', 'GET'), ('', 'POST'), ('/events', 'GET'), ('/graph/{kind}', 'GET'),
+            ('/models', 'GET'), ('/analysis', 'POST'), ('/documents', 'POST'), ('/documents/{document_id}', 'GET'),
+            ('/documents/{document_id}/passages', 'POST'), ('/documents/{document_id}/passages/{line}/{column}', 'GET'),
+            ('/analysis/passages/{role}/{request_id}', 'GET'),
+            ('/analysis/description/{role}/{request_id}', 'GET'),
+        )}
+        self.assertEqual(contracts - api_routes(), set())
 
     def test_every_offered_campaign_control_is_a_post_route(self):
         routes = api_routes()

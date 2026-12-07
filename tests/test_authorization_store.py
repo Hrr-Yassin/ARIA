@@ -63,7 +63,7 @@ class StoreTests(OfflineCase):
             factory.assert_not_called()
 
     async def test_block_revokes_previously_approved_typed_request_before_dispatch(self):
-        from memory.execution_authorization import ExecutionAuthorization, digest
+        from memory.execution_authorization import APPROVAL_POLICY_VERSION, ExecutionAuthorization, digest
         from security_tools.adapters import encode
 
         artifact = 'a' * 64
@@ -72,7 +72,8 @@ class StoreTests(OfflineCase):
         old = {'scope': {'targets': ['192.0.2.1'], 'artifact_sha256': [artifact]}}
         current = {'scope': {**old['scope'], 'blocked_typed_capabilities': ['semgrep.source.scan.v1']}}
         original = Proposal('action', 'session', 'owner', command, 'semgrep', 'orange',
-                            digest(old), 9999999999, 'approved')
+                            digest(old), 9999999999, 'approved', approver_id='owner',
+                            policy_version=APPROVAL_POLICY_VERSION)
         store = SimpleNamespace(get=AsyncMock(return_value=original), transition=AsyncMock())
         worker = AsyncMock()
         service = ExecutionAuthorization(store, AsyncMock(return_value=current), worker)

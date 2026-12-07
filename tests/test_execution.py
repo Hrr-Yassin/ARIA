@@ -51,10 +51,29 @@ class ExecutionTests(OfflineCase):
         app.dependency_overrides.clear()
         await super().asyncTearDown()
 
-    async def test_authorized_scanning_uses_canonical_command(self):
-        result = await self.service.execute('owner', 'engagement', 'nmap  -sV 192.0.2.1', tool='nmap')
+    async def test_approved_command_uses_canonical_parameters(self):
+        proposal = await self.service.propose('owner', 'engagement', 'curl  -I http://192.0.2.1/')
+        await self.service.decide('owner', 'engagement', proposal.id, 'approve')
+        result = await self.service.execute('owner', 'engagement', 'curl  -I http://192.0.2.1/',
+                                            tool='curl', action_id=proposal.id)
         self.assertEqual(result['exit_code'], 0)
-        self.worker.assert_awaited_once_with('nmap -sV 192.0.2.1', 'engagement', 120)
+        self.worker.assert_awaited_once_with('curl -I http://192.0.2.1/', 'engagement', 120)
+
+    async def test_read_only_operation_requires_current_human_approval(self):
+        command = 'curl -I http://192.0.2.1/'
+        proposal = await self.service.propose('owner', 'engagement', command, 'curl')
+        self.assertEqual(proposal.status, 'pending')
+        for row in (proposal, replace(proposal, status='authorized'), replace(proposal, status='approved')):
+            self.store.records[proposal.id] = row
+            with self.assertRaises(HTTPException) as error:
+                await self.service.execute('owner', 'engagement', command, action_id=proposal.id)
+            self.assertEqual(error.exception.status_code, 403)
+        self.store.records[proposal.id] = proposal
+        approved = await self.service.decide('owner', 'engagement', proposal.id, 'approve')
+        self.store.records[proposal.id] = replace(approved, policy_version='legacy')
+        with self.assertRaises(HTTPException):
+            await self.service.execute('owner', 'engagement', command, action_id=proposal.id)
+        self.worker.assert_not_awaited()
 
     async def test_reject_missing_identity_scope_target_and_unsafe_syntax(self):
         commands = ['nmap 198.51.100.1', 'nmap 192.0.2.99', 'nmap 192.0.2.0/23',
@@ -136,10 +155,11 @@ class ExecutionTests(OfflineCase):
     async def test_audit_failure_and_worker_timeout_do_not_allow_replay(self):
         with patch.object(self.store, 'add', AsyncMock(side_effect=RuntimeError('storage failure'))):
             with self.assertRaises(HTTPException) as error:
-                await self.service.execute('owner', 'engagement', 'nmap 192.0.2.1')
+                await self.service.propose('owner', 'engagement', 'nmap 192.0.2.1')
             self.assertEqual(error.exception.status_code, 503)
         self.worker.assert_not_awaited()
         proposal = await self.service.propose('owner', 'engagement', 'nmap 192.0.2.1')
+        await self.service.decide('owner', 'engagement', proposal.id, 'approve')
         with patch.object(self.store, 'transition', AsyncMock(side_effect=RuntimeError('storage failure'))):
             with self.assertRaises(HTTPException):
                 await self.service.execute('owner', 'engagement', proposal.command, action_id=proposal.id)
@@ -240,12 +260,14 @@ class ExecutionTests(OfflineCase):
             kwargs.pop("transport", None)
             return real_client(transport=httpx.MockTransport(handler), **kwargs)
         self.service.worker = self.service._worker
+        proposal = await self.service.propose('owner', 'engagement', 'nmap 192.0.2.1')
+        await self.service.decide('owner', 'engagement', proposal.id, 'approve')
         from tests.test_p1_workers import MemoryJobs
         with patch('memory.worker_jobs.worker_jobs.store', MemoryJobs()), \
              patch('memory.worker_jobs.settings.KALI_WORKER_PROTOCOL', 'legacy-execute'), \
              patch('memory.execution_authorization.settings.KALI_AGENT_URL', 'http://worker.invalid'), \
              patch('memory.execution_authorization.httpx.AsyncClient', side_effect=client_factory):
-            await self.service.execute('owner', 'engagement', 'nmap 192.0.2.1')
+            await self.service.execute('owner', 'engagement', proposal.command, action_id=proposal.id)
         self.assertEqual(len(requests), 2)
         self.assertTrue(all(request.headers['Authorization'] == 'Bearer ' + settings.KALI_AGENT_TOKEN for request in requests))
         self.assertNotIn('token', json.loads(requests[1].content))

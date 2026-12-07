@@ -290,13 +290,12 @@
         <div id="team-coverage"></div>
       </details>
       <details id="model-budget"><summary>Shared model budget</summary>
-        <p class="settings-note">OpenRouter requires a verified tariff for the exact model before owner approval. Other providers use an owner-entered conservative rate. Missing provider cost remains unknown. Counters never reset when limits change.</p>
+        <p class="settings-note">Verify the OpenRouter tariff for the configured model before approving spending. Missing provider cost remains unknown. Changing limits preserves existing usage.</p>
         <label>Maximum provider calls<input id="team-model-calls" type="number" min="0" max="10000" value="100"></label>
         <label>Maximum reserved tokens<input id="team-model-tokens" type="number" min="0" max="100000000" value="100000"></label>
         <label>Maximum reserved cost (USD)<input id="team-model-cost" type="number" min="0" step="0.000001" value="0.50"></label>
-        <label>Provider<select id="team-model-provider"><option selected>openrouter</option><option>groq</option><option>gemini</option></select></label>
-        <label>Exact configured model name<input id="team-model-name" value="deepseek/deepseek-v4-flash"></label>
-        <label>Conservative combined rate (USD per million tokens)<input id="team-model-rate" type="number" min="0" step="0.000001"></label>
+        <label>OpenRouter model<input id="team-model-name" value="deepseek/deepseek-v4-flash"></label>
+        <label>Conservative combined rate (USD per million tokens)<input id="team-model-rate" type="number" min="0" step="0.000001" readonly></label>
         <button id="team-save-budget" class="btn btn-ghost">Approve spending limit</button>
         <button id="team-refresh-tariff" class="btn btn-ghost">Verify OpenRouter key and refresh tariff</button>
         <p id="team-effective-tariff" role="status"></p>
@@ -390,17 +389,12 @@
       </details>
     </section>
     <section class="settings-section">
-      <h3>LLM providers</h3>
+      <h3>Model credentials</h3>
       <div id="llm-keys-list"></div>
       <details class="settings-details">
-        <summary>Add new key</summary>
+        <summary>Add OpenRouter key</summary>
         <div class="form-row">
-          <select id="new-key-provider">
-            <option value="groq">Groq</option>
-            <option value="gemini">Gemini</option>
-            <option value="openrouter">OpenRouter</option>
-          </select>
-          <input id="new-key-value" type="password" placeholder="API key…">
+          <input id="new-key-value" type="password" aria-label="OpenRouter API key" placeholder="API key…">
           <input id="new-key-label" type="text" placeholder="Label (optional)">
           <button id="new-key-add" class="btn btn-primary">Add</button>
         </div>

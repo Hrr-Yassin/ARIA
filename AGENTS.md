@@ -1,6 +1,6 @@
 # ARIA Engineering Guide for Coding Agents
 
-ARIA is a Python 3.11 security assessment application for authorized environments. Its FastAPI backend and Mission Control browser interface help researchers manage engagement scope, inspect saved evidence, and review findings and reports. Describe feature maturity using the current implementation and recorded validation. [Project guide](docs/ARIA-GUIDE.md) · [Architecture and engineering guide](docs/ARIA-DEVELOPER.md)
+ARIA is a Python 3.11 security assessment application for authorized environments. Its FastAPI backend and browser workspace help security engineers understand mission context, organize evidence, revise hypotheses, and reach verifiable conclusions under human control. Describe feature maturity using the current implementation and recorded validation. [Project guide](docs/ARIA-GUIDE.md) · [Architecture and engineering guide](docs/ARIA-DEVELOPER.md)
 
 ## Deliver a working change
 

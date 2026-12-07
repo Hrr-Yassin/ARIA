@@ -1,5 +1,7 @@
 # ARIA competence and reliability implementation plan
 
+This file retains the previous acceptance plans and results. The current product objective and vNext delivery evidence are recorded separately. [Official goal](GOALS.md) · [vNext architecture](docs/ARIA-VNEXT.md) · [vNext progress](PROGRESS-VNEXT.md)
+
 ## ARIA Cybersecurity Reasoning, Native Tooling, and Parallel Agent Capability
 
 Audit baseline `4240203917012c31dc3be4e1c0f407b8dc10c50b` on `autonoms_pentesters`, clean at entry. Statuses below apply to the named scope. Prior Mission Control, competence, and operational results retain their original scope and dates. The records in PROGRESS.md distinguish fresh software and browser fixtures, deterministic results, retained worker execution, fresh provider inference, and human review.

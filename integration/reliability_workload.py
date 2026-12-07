@@ -2,7 +2,7 @@
 
 PostgreSQL is real and disposable. Worker HTTP uses ASGITransport and the real
 worker policy/service with an in-memory runtime: no container or tool starts.
-Existing specialist entry points run with deterministic local-model transport
+Existing specialist entry points run with deterministic OpenRouter transport
 fixtures and real accounting. No hosted model or target network is contacted.
 """
 from __future__ import annotations
@@ -29,18 +29,21 @@ from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 
 from config.settings import settings
-from memory.database_models import User, PentestSession, async_session, engine
+from memory.database_models import User, UserAPIKey, PentestSession, async_session, engine
 from memory.execution_authorization import execution_authorization
 from memory.worker_jobs import worker_jobs
 from memory.team_tasks import CreateTask, EvidenceInput, TaskSpec, Transition, team_store
 from llm.engagement_budget import ModelLimits, model_accounting, task_context
-from llm.local_client import LocalClient
+from llm.openrouter_client import OpenRouterClient
+from llm.pool_manager import pool_manager
+from llm.provider_tariffs import select_quote
 from agents.base_agent import BaseAgent, _agent_context
 from orchestrator.team_coordinator import team_coordinator
 from worker.app import create_app
 from worker.service import WorkerService
 
 OBJECTIVE = 'Process twelve harmless engineering operations, retaining evidence, errors and unfinished work.'
+FIXTURE_MODEL = 'fixture/reliability-review'
 ROLES = ['recon', 'scan', 'web_intel', 'vuln', 'correlation', 'report',
          'recon', 'scan', 'web_intel', 'vuln', 'correlation', 'report']
 EXPECTED = ['completed', 'completed', 'completed', 'blocked', 'completed', 'cancelled',
@@ -109,16 +112,28 @@ async def run_twelve_operations(output: Path | None = None) -> dict:
     started, cpu_start = time.monotonic_ns(), time.process_time()
     rss_start = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     owner, other_owner, sid = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    parameters = ['response_format', 'structured_outputs', 'temperature', 'max_tokens']
+    quote = select_quote(FIXTURE_MODEL, [{'id': FIXTURE_MODEL, 'supported_parameters': parameters}], {
+        'id': FIXTURE_MODEL, 'endpoints': [{'tag': 'fixture/runtime', 'status': 0,
+            'supported_parameters': parameters,
+            'pricing': {'prompt': '0.000000000001', 'completion': '0.000000000001'}}],
+    })
     async with async_session() as db:
         db.add(User(id=owner, username='reliability-' + uuid.uuid4().hex[:16], password_hash='unused'))
         db.add(User(id=other_owner, username='outsider-' + uuid.uuid4().hex[:16], password_hash='unused'))
         await db.flush()
         db.add(PentestSession(id=sid, user_id=owner, target='192.0.2.1',
             scope={'targets': ['192.0.2.1'], 'ports': [80]},
-            metadata_={'synthetic_reliability': True, 'fixture_objective': OBJECTIVE}))
+            metadata_={'synthetic_reliability': True, 'fixture_objective': OBJECTIVE,
+                       'model_tariffs': {FIXTURE_MODEL: quote}}))
+        db.add(UserAPIKey(user_id=owner, provider='openrouter', label='Synthetic reliability fixture',
+                          encrypted_key=pool_manager.encrypt_key(secrets.token_urlsafe(24))))
         await db.commit()
     await model_accounting.configure(sid, owner, ModelLimits(
-        max_calls=30, max_tokens=1000000, max_cost_microusd=0))
+        max_calls=30, max_tokens=1000000, max_cost_microusd=30, tariffs=[{
+            'provider': 'openrouter', 'model': FIXTURE_MODEL, 'quote_id': quote['id'],
+            'microusd_per_million': quote['microusd_per_million'],
+        }]))
     runtime = FixtureRuntime()
     worker = create_app(WorkerService(FixtureStore(), runtime, ['192.0.2.0/24'], [80]),
                         token=secrets.token_urlsafe(32))
@@ -199,12 +214,12 @@ async def run_twelve_operations(output: Path | None = None) -> dict:
         stack.enter_context(patch.object(settings, 'KALI_AGENT_TOKEN', worker.state.token))
         stack.enter_context(patch.object(settings, 'KALI_WORKER_PROTOCOL', 'jobs-v1'))
         stack.enter_context(patch.object(worker_jobs.client, 'transport', httpx.ASGITransport(app=worker)))
-        stack.enter_context(patch.object(settings, 'LLM_ROUTING', 'local'))
-        stack.enter_context(patch.object(settings, 'LOCAL_LLM_MODEL', 'synthetic-fixture'))
+        stack.enter_context(patch.object(settings, 'LLM_ROUTING', 'cloud'))
+        stack.enter_context(patch.object(settings, 'OPENROUTER_MODEL', FIXTURE_MODEL))
         if output:
             output.mkdir(parents=True, exist_ok=True)
             stack.enter_context(patch.object(settings, 'REPORT_OUTPUT_DIR', str(output / 'fixture-reports')))
-        stack.enter_context(patch.object(LocalClient, 'query', side_effect=fixture_model))
+        stack.enter_context(patch.object(OpenRouterClient, 'query', side_effect=fixture_model))
         stack.enter_context(patch.object(BaseAgent, 'parse_json', parse))
         stack.enter_context(patch('memory.vector_store._embedder.available', return_value=False))
         for agent in team_coordinator.specialists().values():

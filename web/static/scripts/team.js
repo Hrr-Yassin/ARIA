@@ -10,16 +10,18 @@ function init({api, getContext}) {
   const requestId=()=>crypto.randomUUID();
   let generation=0, loaded=null;
   let quotes={};
-  function tariffState() {
-    const provider=$('team-model-provider').value,model=$('team-model-name').value.trim();
+  function currentQuote(model) {
     const quote=quotes[model];
-    const valid=provider!=='openrouter'||(quote&&quote.provider===provider&&Date.parse(quote.expires_at)>Date.now());
-    if($('team-effective-tariff'))$('team-effective-tariff').textContent=provider==='openrouter'?
-      (valid?`${model} via ${quote.endpoint}: input $${Number(quote.input_usd_per_million)}/M; output $${Number(quote.output_usd_per_million)}/M. Conservative reservation $${quote.microusd_per_million/1000000}/M. Expires ${quote.expires_at}`:
-        'Pricing unavailable or expired. Verify the OpenRouter key and refresh tariff before approval.'):'Owner-entered conservative tariff.';
-    $('team-model-rate').readOnly=provider==='openrouter';
-    if(provider==='openrouter'&&valid)$('team-model-rate').value=quote.microusd_per_million/1000000;
-    $('team-save-budget').disabled=!valid;
+    return quote?.provider==='openrouter'&&Date.parse(quote.expires_at)>Date.now()?quote:null;
+  }
+  function tariffState() {
+    const model=$('team-model-name').value.trim();
+    const quote=currentQuote(model);
+    $('team-effective-tariff').textContent=quote?
+      `${model} via ${quote.endpoint}: input $${Number(quote.input_usd_per_million)}/M; output $${Number(quote.output_usd_per_million)}/M. Conservative reservation $${quote.microusd_per_million/1000000}/M. Expires ${quote.expires_at}`:
+      'Pricing unavailable or expired. Verify the OpenRouter key and refresh tariff before approval.';
+    $('team-model-rate').value=quote?quote.microusd_per_million/1000000:'';
+    $('team-save-budget').disabled=!quote;
   }
   window.AriaTeam.reset=()=>{
     generation+=1;loaded=null;
@@ -108,12 +110,10 @@ function init({api, getContext}) {
     $('team-model-cost').value=budget.limits.max_cost_microusd/1000000;
     quotes=budget.tariff_quotes||{};
     const selection=budget.configured_selection;
-    const tariff=budget.limits.tariffs.find(t=>selection&&t.provider===selection.provider&&t.model===selection.model)||budget.limits.tariffs[0];
-    $('team-model-provider').value=selection?selection.provider:tariff?tariff.provider:'openrouter';
+    const tariff=budget.limits.tariffs.find(t=>selection&&t.provider==='openrouter'&&t.model===selection.model);
     $('team-model-name').value=selection?selection.model:tariff?tariff.model:'';
     $('team-model-rate').value=tariff?tariff.microusd_per_million/1000000:'';
-    const approvalCurrent=budget.approved_at&&budget.limits.tariffs.every(t=>t.provider!=='openrouter'||
-      (quotes[t.model]?.id===t.quote_id&&Date.parse(quotes[t.model].expires_at)>Date.now()));
+    const approvalCurrent=budget.approved_at&&tariff?.quote_id&&currentQuote(tariff.model)?.id===tariff.quote_id;
     if($('team-budget-approval'))$('team-budget-approval').textContent=approvalCurrent?
       `Saved approval: $${(budget.limits.max_cost_microusd/1000000).toFixed(2)} ceiling (${budget.approved_at}).`:
       'Pending owner approval. Displayed limits are proposals; no hosted spending is authorized.';
@@ -137,7 +137,7 @@ function init({api, getContext}) {
     const quote=await send(ctx,'/model-tariff/refresh',{});
     if(quote&&same(ctx)){await refresh();status('Tariff verified and saved. Owner approval is still required.');}
   });
-  for(const id of ['team-model-provider','team-model-name'])$(id).addEventListener('change',tariffState);
+  $('team-model-name').addEventListener('input',tariffState);
   guarded('team-create',()=>change('/tasks',{request_id:requestId(),task:{
     owner_role:$('team-role').value,objective:$('team-objective').value,
     expected_output:$('team-expected').value,completion_criteria:list('team-criteria'),
@@ -155,12 +155,11 @@ function init({api, getContext}) {
     status('Saving spending approval…');
     const saved=await api(base(ctx)+'/model-budget');
     if(!saved||!same(ctx))return;
-    let tariffs=saved.limits.tariffs;
-    const provider=$('team-model-provider').value,model=$('team-model-name').value.trim();
-    if(model) tariffs=[...tariffs.filter(t=>t.provider!==provider||t.model!==model),
-      {provider,model,microusd_per_million:Math.ceil(Number($('team-model-rate').value)*1000000),
-        ...(provider==='openrouter'?{quote_id:quotes[model]?.id}:{})}];
-    if(!model)throw new Error('Enter the exact configured model and tariff before approving spending.');
+    const model=$('team-model-name').value.trim();
+    const quote=currentQuote(model);
+    if(!quote)throw new Error('Verify the OpenRouter price before approving spending.');
+    const tariffs=[...saved.limits.tariffs.filter(t=>t.provider==='openrouter'&&t.model!==model),
+      {provider:'openrouter',model,microusd_per_million:quote.microusd_per_million,quote_id:quote.id}];
     return change('/model-budget',{max_calls:Number($('team-model-calls').value),
       max_tokens:Number($('team-model-tokens').value),max_cost_microusd:Math.floor(Number($('team-model-cost').value)*1000000),tariffs},'PUT');
   });

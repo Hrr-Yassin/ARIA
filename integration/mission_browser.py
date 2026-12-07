@@ -174,12 +174,12 @@ async def stress(browser, base, out):
 
 
 @asynccontextmanager
-async def loopback_server(application):
+async def loopback_server(application, *, lifespan="off"):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         base = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(application, log_level="warning", access_log=False, lifespan="off",
+        server = uvicorn.Server(uvicorn.Config(application, log_level="warning", access_log=False, lifespan=lifespan,
                                                timeout_graceful_shutdown=2))
         server_task = asyncio.create_task(server.serve(sockets=[listener]))
         try:

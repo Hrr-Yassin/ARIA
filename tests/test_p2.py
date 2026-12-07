@@ -73,12 +73,12 @@ class P2Tests(OfflineCase):
         from io import StringIO
         from alembic import command
         from alembic.config import Config
+        from alembic.script import ScriptDirectory
         from migrations.schema_v1 import Base as Frozen
         from memory.database_models import Base
         self.assertEqual(set(Frozen.metadata.tables),
                          set(Base.metadata.tables)
-                         - {"autonomous_runs", "web_actions",
-                            "autonomous_campaigns"})
+                         - {"autonomous_runs", "web_actions", "autonomous_campaigns", "mission_review_jobs"})
         for name in Frozen.metadata.tables:
             self.assertEqual(list(Frozen.metadata.tables[name].columns.keys()),
                              list(Base.metadata.tables[name].columns.keys()))
@@ -89,9 +89,15 @@ class P2Tests(OfflineCase):
         for name in Base.metadata.tables:
             self.assertIn('CREATE TABLE ' + name, sql)
         output = StringIO()
-        command.downgrade(Config('alembic.ini', output_buffer=output), '0004:base', sql=True)
+        config = Config('alembic.ini', output_buffer=output)
+        head = ScriptDirectory.from_config(config).get_current_head()
+        command.downgrade(config, f'{head}:base', sql=True)
+        sql = output.getvalue()
+        outbox_drop = sql.index('DROP TABLE mission_review_jobs')
+        self.assertLess(sql.index('Drain pending review plan revisions before downgrading'), outbox_drop)
+        self.assertLess(sql.index('Drain pending mission review checks before downgrading'), outbox_drop)
         for name in Base.metadata.tables:
-            self.assertIn('DROP TABLE ' + name, output.getvalue())
+            self.assertIn('DROP TABLE ' + name, sql)
 
     async def test_request_ids_are_generated_per_request(self):
         first = await self.client.get('/api/health', headers={'X-Request-ID': 'untrusted'})

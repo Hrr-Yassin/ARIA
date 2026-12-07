@@ -58,17 +58,21 @@ class CredentialTests(OfflineCase):
 
     async def test_model_boundary_redacts_and_key_disable_takes_effect(self):
         manager=LLMPoolManager()
-        row=SimpleNamespace(id='key',provider='groq',encrypted_key=manager.encrypt_key('test-only-provider-secret'),is_active=True,
+        row=SimpleNamespace(id='key',provider='openrouter',encrypted_key=manager.encrypt_key('test-only-provider-secret'),is_active=True,
           requests_used=0,requests_limit=10,cooldown_until=None,last_error='',label='test')
-        async def refresh(uid):manager.load_user_keys(uid,[row])
+        retired = SimpleNamespace(**{**vars(row), 'id': 'retired', 'provider': 'groq', 'is_active': False,
+                                     'encrypted_key': manager.encrypt_key('retired-fixture-secret')})
+        async def refresh(uid):manager.load_user_keys(uid,[row, retired])
         client=SimpleNamespace(query=AsyncMock(return_value={'success':True,'content':'{}'}))
         with patch.object(manager,'refresh_user_keys',side_effect=refresh),patch.object(manager,'_reserve_key',AsyncMock(return_value=True)), \
              patch('memory.access_scope.owned_session_ids',AsyncMock(return_value=set())), \
-             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch.dict('llm.pool_manager.PROVIDER_CLIENTS',{'groq':MagicMock(return_value=client)}):
-            result=await manager.query_for_task('alice','output_analysis','password="never-send"; test-only-provider-secret')
+             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch('llm.pool_manager.OpenRouterClient', return_value=client):
+            result=await manager.query_for_task('alice','output_analysis',
+                'password="never-send"; test-only-provider-secret; retired-fixture-secret')
             self.assertTrue(result['success'])
             prompt=client.query.await_args.args[0]
             self.assertNotIn('never-send',prompt);self.assertNotIn('test-only-provider-secret',prompt)
+            self.assertNotIn('retired-fixture-secret', prompt)
             self.assertIn('untrusted_engagement_data',prompt)
             self.assertEqual(manager.get_pool('alice').keys[0].decrypted_key,'')
             row.is_active=False;client.query.reset_mock()
@@ -93,7 +97,7 @@ class CredentialTests(OfflineCase):
 
     async def test_provider_quota_reservation_prevents_concurrent_overuse(self):
         manager=LLMPoolManager()
-        row=SimpleNamespace(id='key',provider='groq',encrypted_key=manager.encrypt_key('test-provider-value'),is_active=True,requests_used=0,requests_limit=1,cooldown_until=None,last_error='',label='test')
+        row=SimpleNamespace(id='key',provider='openrouter',encrypted_key=manager.encrypt_key('test-provider-value'),is_active=True,requests_used=0,requests_limit=1,cooldown_until=None,last_error='',label='test')
         async def refresh(uid):manager.load_user_keys(uid,[row])
         remaining=1
         async def reserve(uid,key):
@@ -101,7 +105,7 @@ class CredentialTests(OfflineCase):
             if remaining==0:return False
             remaining-=1;return True
         client=SimpleNamespace(query=AsyncMock(return_value={'success':True,'content':'{}'}))
-        with patch.object(manager,'refresh_user_keys',side_effect=refresh),patch.object(manager,'_reserve_key',side_effect=reserve),patch('memory.access_scope.owned_session_ids',AsyncMock(return_value=set())),patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch.dict('llm.pool_manager.PROVIDER_CLIENTS',{'groq':MagicMock(return_value=client)}):
+        with patch.object(manager,'refresh_user_keys',side_effect=refresh),patch.object(manager,'_reserve_key',side_effect=reserve),patch('memory.access_scope.owned_session_ids',AsyncMock(return_value=set())),patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch('llm.pool_manager.OpenRouterClient', return_value=client):
             results=await asyncio.gather(*(manager.query_for_task('alice','output_analysis','test') for _ in range(2)))
         self.assertEqual(sum(r['success'] for r in results),1);client.query.assert_awaited_once()
 

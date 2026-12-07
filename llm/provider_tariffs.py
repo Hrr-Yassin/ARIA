@@ -5,6 +5,7 @@ structured outputs and no additional request charges are eligible.
 """
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
+import re
 import uuid
 
 import httpx
@@ -16,6 +17,62 @@ from llm.openrouter_routing import canonical_slug
 from memory.database_models import UserAPIKey
 
 QUOTE_TTL = timedelta(hours=24)
+MODEL_ID = re.compile(r'[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,127}')
+STRUCTURED_PARAMETERS = {'response_format', 'structured_outputs'}
+INTAKE_REASONING_DISABLED_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+
+
+def valid_mission_model(value: object) -> bool:
+    """Select a concrete model, without model routers or built-in search variants."""
+    if not isinstance(value, str) or not MODEL_ID.fullmatch(value):
+        return False
+    vendor, model = value.split('/', 1)
+    return (vendor != 'openrouter' and not model.endswith('-latest') and 'search' not in model.split('-')
+            and not (vendor == 'perplexity' and model.startswith('sonar')))
+
+
+def catalog_price(value: object) -> str | None:
+    if not isinstance(value, (str, int)) or isinstance(value, bool) or len(str(value)) > 48:
+        return None
+    try:
+        rate = Decimal(value)
+        if rate.is_finite() and Decimal('0') <= rate <= Decimal('0.01') and rate.as_tuple().exponent >= -18:
+            return format(rate * 1_000_000, 'f')
+    except InvalidOperation:
+        pass
+    return None
+
+
+def project_model_catalog(rows: object) -> list[dict]:
+    """Return bounded account catalog metadata. An endpoint quote is still required."""
+    if not isinstance(rows, list):
+        raise ValueError('Invalid model catalog')
+    counts: dict[str, int] = {}
+    models = []
+    for row in rows:
+        if not isinstance(row, dict) or not valid_mission_model(model := row.get('id')):
+            continue
+        counts[model] = counts.get(model, 0) + 1
+        fields = row.get('supported_parameters')
+        parameters = {field for field in fields if isinstance(field, str)} if isinstance(fields, list) else set()
+        architecture = row.get('architecture')
+        architecture = architecture if isinstance(architecture, dict) else {}
+        incoming = architecture.get('input_modalities')
+        outgoing = architecture.get('output_modalities')
+        text_model = isinstance(incoming, list) and 'text' in incoming and isinstance(outgoing, list) and 'text' in outgoing
+        name = row.get('name')
+        window = row.get('context_length')
+        pricing = row.get('pricing')
+        pricing = pricing if isinstance(pricing, dict) else {}
+        models.append({
+            'id': model, 'name': name if isinstance(name, str) and name.isprintable() and 0 < len(name) <= 160 else model,
+            'context_length': window if type(window) is int and 0 < window <= 100_000_000 else None,
+            'input_usd_per_million': catalog_price(pricing.get('prompt')),
+            'output_usd_per_million': catalog_price(pricing.get('completion')),
+            'capabilities': sorted(parameters & {'tools', 'reasoning', 'response_format', 'structured_outputs'}),
+            'available': True, 'structured_outputs': text_model and STRUCTURED_PARAMETERS <= parameters,
+        })
+    return sorted((model for model in models if counts[model['id']] == 1), key=lambda model: model['id'])[:1000]
 
 
 def tariff_error(message: str) -> HTTPException:
@@ -47,10 +104,13 @@ def select_quote(model: str, catalog: list, endpoints: dict, *, route_size: int 
     if not {'response_format', 'structured_outputs'} <= set(matches[0].get('supported_parameters', [])):
         raise tariff_error('Configured model does not advertise structured output support')
     eligible = []
+    required_parameters = STRUCTURED_PARAMETERS | {'temperature', 'max_tokens'}
+    if model == INTAKE_REASONING_DISABLED_MODEL:
+        required_parameters.add('reasoning')
     for endpoint in endpoints.get('endpoints', []):
         if endpoint.get('status') != 0 or not endpoint.get('tag'):
             continue
-        if not {'response_format', 'structured_outputs', 'temperature', 'max_tokens'} <= set(endpoint.get('supported_parameters', [])):
+        if not required_parameters <= set(endpoint.get('supported_parameters', [])):
             continue
         pricing = endpoint.get('pricing', {})
         try:
@@ -119,24 +179,45 @@ def checked_quote(metadata: dict, tariff) -> dict:
     return quote
 
 
-async def fetch_quote(db, owner: str, model: str) -> dict:
+async def _openrouter_account_key(db, owner: str) -> str:
     from llm.pool_manager import pool_manager
     keys = (await db.execute(select(UserAPIKey).where(
         UserAPIKey.user_id == owner, UserAPIKey.provider == 'openrouter',
-        UserAPIKey.is_active.is_(True)).order_by(UserAPIKey.created_at))).scalars().all()
+        UserAPIKey.is_active.is_(True)).order_by(UserAPIKey.created_at, UserAPIKey.id).limit(1))).scalars().all()
     if not keys:
         raise tariff_error('Add an active OpenRouter key first')
+    return pool_manager.decrypt_key(keys[0].encrypted_key)
+
+
+async def _account_data(client: httpx.AsyncClient, key: str, path: str):
+    response = await client.get('https://openrouter.ai/api/v1/' + path,
+                                headers={'Authorization': 'Bearer ' + key})
+    response.raise_for_status()
+    return response.json()['data']
+
+
+async def fetch_model_catalog(db, owner: str) -> list[dict]:
+    """List models the current OpenRouter account advertises, without a generation request."""
     try:
-        key = pool_manager.decrypt_key(keys[0].encrypted_key)
+        key = await _openrouter_account_key(db, owner)
+        async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
+            await _account_data(client, key, 'key')
+            rows = await _account_data(client, key, 'models/user')
+        return project_model_catalog(rows)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, {'code': 'model_catalog_unavailable',
+                                  'message': 'Could not read the authenticated OpenRouter catalog'}) from None
+
+
+async def fetch_quote(db, owner: str, model: str) -> dict:
+    try:
+        key = await _openrouter_account_key(db, owner)
         async with httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False) as client:
-            async def get(path):
-                response = await client.get('https://openrouter.ai/api/v1/' + path,
-                                            headers={'Authorization': 'Bearer ' + key})
-                response.raise_for_status()
-                return response.json()['data']
-            await get('key')  # Public catalogs alone do not prove authentication.
-            catalog = await get('models/user')
-            endpoints = await get('models/' + model + '/endpoints')
+            await _account_data(client, key, 'key')  # Public catalogs alone do not prove authentication.
+            catalog = await _account_data(client, key, 'models/user')
+            endpoints = await _account_data(client, key, 'models/' + model + '/endpoints')
             return select_quote(model, catalog, endpoints)
     except HTTPException:
         raise

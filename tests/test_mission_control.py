@@ -25,7 +25,7 @@ class MissionControlTests(OfflineCase):
             TokenData(user_id=OWNER, username='owner', role='admin', skill_level='expert'))))
         self.session = self.enterContext(patch('api.session_access.session_manager.get_session',
             AsyncMock(return_value={'session_id': SID, 'user_id': OWNER})))
-        self.model = {'provider': 'local', 'model': 'configured-review-model'}
+        self.model = {'provider': 'openrouter', 'model': 'fixture/configured-review-model'}
         self.replay_summary = self.enterContext(patch('api.routers.mission.web_replay_summary',
             AsyncMock(return_value={'records': 0, 'pending_cancellations': 0, 'unknown_outcomes': 0}), create=True))
         self.run_history = self.enterContext(patch('api.routers.mission.recent_runs', AsyncMock(return_value=None)))
@@ -120,8 +120,8 @@ class MissionControlTests(OfflineCase):
         self.assertEqual(metadata, {'model_usage': {'calls': 15, 'reserved_tokens': 196074}})
 
     async def test_available_floor_is_not_full_admission_and_malformed_accounting_is_unknown(self):
-        model = {'provider': 'groq', 'model': 'fixture'}
-        limits = ModelLimits(max_cost_microusd=1, tariffs=[{'provider': 'groq', 'model': 'fixture', 'microusd_per_million': 1000000}])
+        model = {'provider': 'openrouter', 'model': 'fixture/context-model'}
+        limits = ModelLimits(max_cost_microusd=1, tariffs=[{**model, 'microusd_per_million': 1000000}])
         cost_blocked = admission_snapshot({}, limits, model)
         self.assertEqual(cost_blocked['reasons'], ['cost_reservation_floor'])
         self.assertEqual(cost_blocked['minimum_cost_microusd'], 8192)

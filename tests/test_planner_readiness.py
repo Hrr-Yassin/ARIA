@@ -1,4 +1,4 @@
-"""Planner admission, failure diagnostics and local-only routing regressions."""
+"""Planner preflight, failure diagnostics and OpenRouter admission regressions."""
 import json
 from unittest.mock import AsyncMock, patch
 import httpx
@@ -7,7 +7,7 @@ from agents.autonomous_engine import AutonomousEngine, SessionRunState
 from agents.orchestrator_agent import orchestrator_agent
 from llm.engagement_budget import model_accounting
 from llm.local_client import LocalClient
-from llm.pool_manager import LLMPoolManager
+from llm.pool_manager import KeyState, LLMPoolManager, UserPool
 from tests.support import OfflineCase
 
 
@@ -19,19 +19,26 @@ class PlannerReadiness(OfflineCase):
         self.assertEqual(result['code'], 'no_keys')
         reserve.assert_not_awaited()
 
-    async def test_missing_local_model_blocks_before_server_probe(self):
+    async def test_legacy_local_setting_blocks_before_provider_probe(self):
         manager = LLMPoolManager()
-        with patch.object(settings, 'LLM_ROUTING', 'local'), patch.object(settings, 'LOCAL_LLM_MODEL', ''), patch.object(manager, 'refresh_user_keys', AsyncMock()), patch.object(LocalClient, 'available', AsyncMock()) as available:
+        with patch.object(settings, 'LLM_ROUTING', 'local'), \
+             patch.object(manager, 'refresh_user_keys', AsyncMock()) as refresh, \
+             patch.object(LocalClient, 'available', AsyncMock()) as available:
             result = await manager.planner_preflight('owner', 'engagement')
-        self.assertEqual(result['code'], 'model_not_configured')
+        self.assertEqual(result['code'], 'openrouter_required')
+        refresh.assert_not_awaited()
         available.assert_not_awaited()
 
-    async def test_local_preflight_does_not_reserve_usage(self):
+    async def test_openrouter_preflight_does_not_reserve_usage(self):
         manager = LLMPoolManager()
-        with patch.object(settings, 'LLM_ROUTING', 'local'), patch.object(settings, 'LOCAL_LLM_MODEL', 'offline-model'), patch.object(manager, 'refresh_user_keys', AsyncMock()), patch.object(LocalClient, 'available', AsyncMock(return_value=True)), patch.object(model_accounting, 'reserve', AsyncMock(return_value={'ready': True})) as reserve:
+        manager._pools['owner'] = UserPool('owner', [KeyState('openrouter', 'key', manager.encrypt_key('fixture'))])
+        with patch.object(manager, 'refresh_user_keys', AsyncMock()), \
+             patch.object(manager, '_reserve_key', AsyncMock()) as quota, \
+             patch.object(model_accounting, 'reserve', AsyncMock()) as reserve:
             result = await manager.planner_preflight('owner', 'engagement')
-        self.assertTrue(result['ready'])
-        self.assertTrue(reserve.await_args.kwargs['check_only'])
+        self.assertEqual(result, {'ready': True, 'provider': 'openrouter', 'model': settings.OPENROUTER_MODEL})
+        reserve.assert_awaited_once_with('owner', 'openrouter', settings.OPENROUTER_MODEL, '', '', check_only=True)
+        quota.assert_not_awaited()
 
     async def test_preflight_blocks_start_without_background_task(self):
         engine = AutonomousEngine()
@@ -61,13 +68,17 @@ class PlannerReadiness(OfflineCase):
         self.assertEqual(planner.await_count, 3)
         self.assertEqual(state.reason_code, 'provider_timeout')
 
-    async def test_local_failure_never_falls_back_to_cloud(self):
+    async def test_legacy_local_setting_denies_before_reserving_or_using_credentials(self):
         manager = LLMPoolManager()
-        with patch.object(settings, 'LLM_ROUTING', 'local'), patch.object(settings, 'LOCAL_LLM_MODEL', 'offline-model'), patch.object(model_accounting, 'reserve', AsyncMock(return_value={'id': 'attempt'})), patch.object(model_accounting, 'settle', AsyncMock()) as settle, patch.object(LocalClient, 'query', AsyncMock(return_value={'success': False, 'error': 'local_model_request_failed'})), patch.object(manager, '_find_best_key') as cloud:
-            result = await manager._query_for_task('owner', 'attack_planning', 'prompt')
-        self.assertEqual(result['error'], 'local_model_request_failed')
-        cloud.assert_not_called()
-        settle.assert_awaited_once()
+        with patch.object(settings, 'LLM_ROUTING', 'local'), \
+             patch.object(model_accounting, 'reserve', AsyncMock()) as reserve, \
+             patch.object(LocalClient, 'query', AsyncMock()) as local, \
+             patch.object(manager, '_find_best_key') as find_key:
+            result = await manager._query_for_task('owner', 'chat_reply', 'prompt')
+        self.assertEqual(result['error'], 'openrouter_required')
+        find_key.assert_not_called()
+        reserve.assert_not_awaited()
+        local.assert_not_awaited()
 
     async def test_strict_output_rejects_wrong_types_and_extra_commands(self):
         valid = {'commands': [{'tool': 'curl', 'command': 'curl -I http://192.0.2.1:80', 'purpose': 'Observe headers', 'expected_evidence': 'HTTP status'}]}

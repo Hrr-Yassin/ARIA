@@ -195,8 +195,7 @@ async def main():
                     await ctx.close()
 
                     ctx, page = await workspace(browser, 'http://127.0.0.1:7002', token, REAL_SID, real_name)
-                    await expect(page.locator('#team-model-provider')).to_have_value('openrouter')
-                    await expect(page.locator('#team-model-name')).to_have_value(settings.OPENROUTER_MODEL)
+                    await expect(page.get_by_label('OpenRouter model')).to_have_value(settings.OPENROUTER_MODEL)
                     expected = 'Saved approval: $2.00' if real_metadata.get('model_budget_approved_at') else 'Pending owner approval'
                     await expect(page.locator('#team-budget-approval')).to_contain_text(expected)
                     await page.locator('#team-panel').screenshot(path=str(OUT/'real-current-budget.png'))

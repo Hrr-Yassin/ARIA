@@ -151,6 +151,20 @@ class OpenRouterTransport(OfflineCase):
         finally:
             saved_review.reset(token)
 
+    async def test_http_error_retains_status_without_provider_text(self):
+        client = AsyncMock()
+        client.post.return_value = httpx.Response(
+            404, request=httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions'),
+            json={'error': {'message': 'private-sentinel'}},
+        )
+        cm = AsyncMock()
+        cm.__aenter__.return_value = client
+        with patch('llm.openrouter_client.httpx.AsyncClient', return_value=cm):
+            result = await OpenRouterClient(api_key='offline').query('question')
+        self.assertEqual(result['error'], 'http_404')
+        self.assertEqual(result['provider_error'], {'http_status': 404})
+        self.assertNotIn('private-sentinel', repr(result))
+
     async def test_timeout_retains_attempt_duration_and_safe_reason(self):
         client = AsyncMock()
         client.post.side_effect = httpx.ReadTimeout('private-sentinel')
@@ -213,24 +227,24 @@ class OpenRouterTransport(OfflineCase):
             with self.assertRaises(AssertionError):
                 verify_receipt({**attempt, field: value})
 
-    async def test_openrouter_only_mode_blocks_local_and_cloud_fallback_before_call(self):
+    async def test_retired_provider_keys_are_ineligible_even_with_an_old_marker(self):
         from config.settings import settings
         from llm.pool_manager import openrouter_only, pool_manager
         key = SimpleNamespace(provider='gemini', is_active=True, key_id='other',
                               cooldown_until=1, requests_limit=5, requests_used=5)
-        token = openrouter_only.set(True)
+        token = openrouter_only.set(False)
         try:
             with patch.dict(pool_manager._pools, {'owner': SimpleNamespace(keys=[key])}), \
-                 patch('llm.pool_manager.LocalClient') as local, \
+                 patch('llm.pool_manager.OpenRouterClient') as hosted, \
                  patch('llm.engagement_budget.model_accounting.reserve', AsyncMock()) as reserve:
                 with patch.object(settings, 'LLM_ROUTING', 'local'):
-                    result = await pool_manager._route_for_task('owner', 'attack_planning', 'fixture')
+                    result = await pool_manager._route_for_task('owner', 'chat_reply', 'fixture')
                     self.assertEqual(result['error'], 'openrouter_required')
                 with patch.object(settings, 'LLM_ROUTING', 'cloud'):
-                    result = await pool_manager._route_for_task('owner', 'attack_planning', 'fixture')
+                    result = await pool_manager._route_for_task('owner', 'chat_reply', 'fixture')
                     self.assertEqual(result['provider'], 'none')
-                    self.assertEqual(result['error'], 'all_exhausted')
-                local.assert_not_called()
+                    self.assertEqual(result['error'], 'no_keys')
+                hosted.assert_not_called()
                 reserve.assert_not_awaited()
         finally:
             openrouter_only.reset(token)

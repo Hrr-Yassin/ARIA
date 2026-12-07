@@ -14,8 +14,6 @@ const LISTS: [string, string, string][] = [
   ['inventory', 'Lab inventory', 'Every lab target must also be listed here'],
   ['exclusions', 'Exclusions', 'Assets that must never be touched'],
   ['ports', 'Ports', 'Leave empty to use the worker ceiling']]
-const APPROVALS: [string, string][] = [
-  ['red_only', 'Only red-risk operations'], ['sensitive', 'Orange and red operations'], ['all', 'Every operation']]
 const SHARING: [string, string][] = [['deny', 'Deny: no data to model providers'], ['redacted_metadata', 'Redacted metadata only']]
 const CLASS_LABEL: Record<string, string> = { observe: 'Observe', discover: 'Discover', exploit: 'Exploit' }
 
@@ -151,6 +149,7 @@ function render(sid: string, view: Json, kinds: Json, presets: Json, saved: (mes
   const syncJson = () => { json.value = JSON.stringify(draft, null, 2) }
 
   const paint = () => {
+    draft.approval = 'all'
     const mode = modes[kind()] ?? {}
     modeRow.replaceChildren(...KINDS.map(([value, label]) => {
       const spec = modes[value] ?? {}
@@ -186,13 +185,12 @@ function render(sid: string, view: Json, kinds: Json, presets: Json, saved: (mes
       control.addEventListener('input', () => { draft.isolation = { network_isolated: true, description: control.value }; syncJson() })
       return labelControl('Network isolation', control)
     })() : null
-    const approvals = APPROVALS.filter(([value]) => value !== 'red_only' || kind() === 'private_lab' || kind() === 'ctf')
     form.replaceChildren(
       el('div', 'form-grid', ...LISTS.map(([key, label, hint]) => listInput(key, label, hint)).filter((x): x is HTMLElement => Boolean(x))),
       el('div', 'form-grid', ...docs.map(key => input(key, human(key), STATEMENTS.has(key) ? 'At least 20 characters' : '')),
         isolationInput, timeInput('valid_from', 'Valid from'), timeInput('valid_until', 'Valid until')),
       el('div', 'form-grid',
-        labelControl('Human approval required for', select(approvals, String(draft.approval), value => { draft.approval = value; syncJson() })),
+        el('p', 'subtle', 'Every operation requires individual human approval.'),
         labelControl('Model provider sharing', select(SHARING, String(draft.model_sharing), value => { draft.model_sharing = value; syncJson() }))))
 
     const permitted = new Set((draft.permitted_capabilities ?? []) as string[])

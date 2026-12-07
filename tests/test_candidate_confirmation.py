@@ -4,12 +4,14 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
+
 from agents import autonomous_engine as ae
 from memory.research import research_store
 from orchestrator.investigation_frontier import ROLES, Frontier, Response, command_for, role_of, template, unsafe
 from orchestrator.receipt_interpretation import control_url, interpret, outstanding
 from tests.test_receipt_interpretation import PERSON, PRIVATE_KEY, data, reply
-from tests.test_web_mapping import OWNER, ORIGIN, SID, ApprovalTests, MappingCase, RecoveryTests, ScopeTests, html
+from tests.test_web_mapping import HOST, OWNER, ORIGIN, SID, ApprovalTests, MappingCase, RecoveryTests, ScopeTests, html
 from worker.policy import validate_worker_command
 
 PERSON_PAGE = (200, 'application/json', json.dumps(PERSON))
@@ -135,30 +137,45 @@ class ControlTests(unittest.TestCase):
 
 
 class EngineTests(MappingCase):
-    async def run_lab(self, site, steps=12, **lab):
-        ingest = AsyncMock(side_effect=lambda sid, owner, scope, items: [item['endpoint'] for item in items])
-        with self.lab(site, **lab) as found, patch.object(research_store, 'ingest_candidates', ingest):
-            status = await self.map(steps)
-        return found, status, ingest
+    def retained_run(self, *, repeat, control):
+        state = ae.SessionRunState(SID, OWNER, 'web_mapping', HOST, 'expert')
+        state.scope_digest = '0' * 64
+        state.frontier = Frontier([ORIGIN + '/'])
+        evidence_url = ORIGIN + '/api/c/5'
+        state.frontier.record(evidence_url, 'initial', data(PERSON))
+        state.frontier.record_confirmation('repeat', evidence_url, 'retained-repeat', repeat)
+        state.frontier.record_confirmation('control', ORIGIN + ABSENT, 'retained-comparison', control)
+        engine = ae.AutonomousEngine()
+        engine._runs[SID] = state
+        return engine, state
 
-    async def test_a_candidate_is_tested_after_mapping_and_recorded_with_its_receipts(self):
-        lab, status, ingest = await self.run_lab(PROVEN)
-        self.assertEqual(lab.sent[-2:], ['/api/c/5', ABSENT])
-        self.assertEqual(lab.sent.count('/api/c/5'), 2)
-        self.assertEqual((status['run_state'], status['model_calls']), ('completed', 0))
-        self.assertEqual(status['candidates'][0]['confirmation'], 'reproduced_with_control')
+    async def test_a_candidate_is_recorded_from_its_retained_receipts(self):
+        engine, state = self.retained_run(repeat=data(PERSON), control=reply('', status=404))
+        ingest = AsyncMock(return_value=['saved-hypothesis'])
+        with patch.object(research_store, 'ingest_candidates', ingest), \
+                patch.object(ae.execution_authorization, 'propose', AsyncMock()) as propose:
+            await engine._finalize_observations(state, 'Retained observations reviewed')
+        propose.assert_not_awaited()
+        self.assertEqual(state.run_state, 'completed')
+        self.assertEqual(state.candidate_record['verification'], 'unverified')
         item = ingest.await_args.args[3][0]
-        self.assertEqual(len(item['evidence']), 3)  # original, repeated and control receipt
+        self.assertEqual(item['confirmation'], 'reproduced_with_control')
+        self.assertEqual(item['evidence'], ['initial', 'retained-repeat', 'retained-comparison'])
         facts = {row['kind']: row['summary'] for row in self.reasoning_records[SID]['state']['observations'].values()}
         self.assertEqual(facts, {'http_response': 'HTTP 200 json', 'http_repeat': 'HTTP 200 json', 'http_control': 'HTTP 404 html'})
-        self.assertNotIn(template(ABSENT), [path for path in status['surface']['absent_on_get']])
+        self.assertNotIn(template(ABSENT), state.frontier.surface()['absent_on_get'])
 
     async def test_generic_and_vanished_observations_are_shown_but_not_proposed(self):
-        generic = {'/': html('/api/c/5'), '/api/c/5': PERSON_PAGE, ABSENT: PERSON_PAGE}
-        lab, status, ingest = await self.run_lab(generic)
-        self.assertEqual(status['candidates'][0]['confirmation'], 'generic_response')
-        ingest.assert_not_awaited()
-        self.assertEqual(status['candidate_record'], {})
+        fixtures = ((data(PERSON), data(PERSON), 'generic_response'),
+                    (data({}, status=404), data({}, status=404), 'not_reproduced'))
+        for repeat, control, expected in fixtures:
+            with self.subTest(expected=expected):
+                engine, state = self.retained_run(repeat=repeat, control=control)
+                with patch.object(research_store, 'ingest_candidates', AsyncMock()) as ingest:
+                    await engine._record_candidates(state)
+                self.assertEqual(engine._mapping_candidates(state)[0]['confirmation'], expected)
+                ingest.assert_not_awaited()
+                self.assertEqual(state.candidate_record, {})
 
     async def test_confirmation_needs_the_same_approval_and_can_be_refused(self):
         with self.lab(PROVEN, threshold='green_only') as lab, patch.object(research_store, 'ingest_candidates', AsyncMock(return_value=[])):
@@ -184,29 +201,44 @@ class EngineTests(MappingCase):
         self.assertEqual(status['candidates'][0]['confirmation'], 'unavailable')
 
     async def test_a_failed_control_leaves_the_candidate_without_one(self):
-        lab, status, _ = await self.run_lab({**PROVEN, ABSENT: 28})
-        self.assertEqual((status['run_state'], status['candidates'][0]['confirmation']), ('completed', 'reproduced_without_control'))
-        self.assertEqual(lab.sent.count(ABSENT), 1)
+        engine, state = self.retained_run(repeat=data(PERSON), control=None)
+        candidate, = engine._mapping_candidates(state)
+        self.assertEqual(candidate['confirmation'], 'reproduced_without_control')
+        self.assertEqual(tuple(candidate['confirmation_job_ids']), ('retained-repeat', 'retained-comparison'))
+        self.assertNotIn('retained-comparison', state.frontier.facts)
 
-    async def test_the_step_budget_also_limits_confirmation_and_the_next_run_continues(self):
+    async def test_the_step_budget_leaves_a_candidate_pending_for_a_fresh_decision(self):
         ingest = AsyncMock(side_effect=lambda sid, owner, scope, items: [item['endpoint'] for item in items])
-        with self.lab(PROVEN) as lab, patch.object(research_store, 'ingest_candidates', ingest):
-            first = await self.map(steps=5)
+        with self.lab(PROVEN) as lab, patch.object(research_store, 'ingest_candidates', ingest), \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            first = await self.map_fixture('/', '/api/c/5', steps=2)
             self.assertEqual((first['reason_code'], first['candidates'][0]['confirmation']), ('step_budget_exhausted', 'pending'))
-            ingest.assert_not_awaited()  # nothing is proposed before its control answered
-            second = await self.map(steps=5)
-        self.assertEqual(second['run_state'], 'completed')
-        self.assertEqual(lab.sent[5:], ['/api/c/5', ABSENT])
-        ingest.assert_awaited_once()
+            engine = await self.start(steps=2)
+            proposed = await self.pending_fixture_observation(engine)
+            self.assertIsNotNone(proposed)
+            self.assertEqual(lab.sent, ['/', '/api/c/5'])
+            previous = {key for key, value in lab.auth.rows.items() if value.status == 'consumed'}
+            self.assertEqual(len(previous), 2)
+            self.assertNotIn(proposed['action_id'], previous)
+            decision = await engine.provide_approval_decision(SID, proposed['action_id'], 'reject', '', user_id=OWNER)
+            self.assertEqual(decision['status'], 'recorded')
+            second = await self.finish(engine)
+        self.assertEqual(second['reason_code'], 'human_rejected')
+        self.assertEqual(lab.sent, ['/', '/api/c/5'])
+        ingest.assert_not_awaited()
 
-    async def test_a_later_run_reuses_confirmation_receipts(self):
-        with self.lab(PROVEN) as lab, patch.object(research_store, 'ingest_candidates', AsyncMock(return_value=['h'])):
-            first = await self.map()
-            sent = list(lab.sent)
-            second = await self.map()
-        self.assertEqual(lab.sent, sent)
-        self.assertEqual((second['run_state'], second['steps_taken']), ('completed', 0))
-        self.assertEqual(second['candidates'], first['candidates'])
+    async def test_replaying_retained_receipts_preserves_candidate_identity(self):
+        first_engine, first = self.retained_run(repeat=data(PERSON), control=reply('', status=404))
+        next_engine, later = self.retained_run(repeat=data(PERSON), control=reply('', status=404))
+        ingest = AsyncMock(return_value=['same-hypothesis'])
+        with patch.object(research_store, 'ingest_candidates', ingest), \
+                patch.object(ae.execution_authorization, 'propose', AsyncMock()) as propose:
+            await first_engine._finalize_observations(first, 'Retained observations reviewed')
+            await next_engine._finalize_observations(later, 'Retained observations reviewed again')
+        propose.assert_not_awaited()
+        self.assertEqual(later.run_state, 'completed')
+        self.assertEqual(first.candidate_record, later.candidate_record)
+        self.assertEqual(ingest.await_args_list[0].args, ingest.await_args_list[1].args)
 
     async def test_restart_between_repeat_and_control_repeats_nothing(self):
         with self.lab(PROVEN, threshold='green_only') as lab, patch.object(research_store, 'ingest_candidates', AsyncMock(return_value=[])):
@@ -227,23 +259,24 @@ class EngineTests(MappingCase):
         self.assertEqual(lab.sent[6:], [ABSENT])
         self.assertEqual(status['candidates'][0]['confirmation'], 'reproduced_with_control')
 
-    async def test_program_exclusions_apply_to_controls(self):
-        scope = ScopeTests.program(self, exclusions=[ABSENT])
-        ingest = AsyncMock(return_value=[])
-        with self.lab(PROVEN, scope) as lab, patch.object(ae.AutonomousEngine, '_pace', AsyncMock()), \
-                patch.object(research_store, 'ingest_candidates', ingest):
-            status = await self.map()
-        self.assertNotIn(ABSENT, lab.sent)
-        self.assertEqual((status['run_state'], status['candidates'][0]['confirmation']), ('completed', 'reproduced_without_control'))
+    async def test_program_exclusion_prevents_an_approval_request(self):
+        path = '/docs/excluded'
+        scope = ScopeTests.program(self, exclusions=[path])
+        with self.lab({'/': html(path)}, scope) as lab, self.assertRaises(HTTPException) as denied:
+            await ae.execution_authorization.propose(OWNER, SID, command_for(ORIGIN + path), require_approval=True)
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertEqual(lab.auth.rows, {})
+        self.assertEqual(lab.sent, [])
 
     async def test_scope_change_before_confirmation_stops_it(self):
-        with self.lab(PROVEN) as lab, patch.object(research_store, 'ingest_candidates', AsyncMock(return_value=[])):
+        with self.lab(PROVEN) as lab, patch.object(research_store, 'ingest_candidates', AsyncMock(return_value=[])), \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
             async def narrow(url):
-                if len(lab.sent) == 5:
+                if url == ORIGIN + '/api/c/5':
                     lab.scope = {'targets': ['198.51.100.1'], 'ports': [8080]}
             lab.before = narrow
-            status = await self.map()
-        self.assertEqual((status['reason_code'], len(lab.sent)), ('scope_changed', 5))
+            status = await self.map_fixture('/', '/api/c/5')
+        self.assertEqual((status['reason_code'], lab.sent), ('scope_changed', ['/', '/api/c/5']))
 
 
 if __name__ == '__main__':

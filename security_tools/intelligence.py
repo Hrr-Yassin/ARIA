@@ -50,7 +50,7 @@ EXECUTION = ('idle', 'running', 'completed', 'failed', 'cancelled', 'unknown')
 # Container envelopes enforced by worker/runtime.py (kept in step by tests).
 RESOURCE_ENVELOPES = {'standard': {'memory_mib': 256, 'pids': 64, 'cpus': 1},
                       'large': {'memory_mib': 1024, 'pids': 128, 'cpus': 1}}
-LARGE_ADAPTERS = frozenset({'playwright', 'zap'})
+LARGE_ADAPTERS = frozenset({'katana', 'playwright', 'zap'})
 _JOB_EXECUTION = {'prepared': 'running', 'dispatching': 'running', 'queued': 'running', 'running': 'running',
                   'cancel_requested': 'running', 'succeeded': 'completed', 'failed': 'failed',
                   'cancelled': 'cancelled', 'unknown': 'unknown'}

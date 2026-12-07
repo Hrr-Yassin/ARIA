@@ -122,10 +122,17 @@ export function signIn() {
   if (redirected) return
   redirected = true
   for (const key of ['pentestai_token', 'pentestai_user', 'current_session']) localStorage.removeItem(key)
-  location.replace('/login?next=mission')
+  if (location.pathname === '/mission-workspace') {
+    const sid = new URLSearchParams(location.search).get('sid')
+    const next = new URLSearchParams({ next: 'workspace' })
+    if (sid) next.set('sid', sid)
+    location.replace('/login?' + next)
+  } else {
+    location.replace('/login?next=mission')
+  }
 }
 
-type Options = { signal?: AbortSignal; data?: Json; archive?: File; method?: 'GET' | 'POST'; absent?: boolean; degraded?: boolean; timeoutMs?: number }
+type Options = { signal?: AbortSignal; data?: Json; archive?: File; method?: 'GET' | 'POST' | 'PUT'; absent?: boolean; degraded?: boolean; timeoutMs?: number }
 async function receive<T>(path: string, opts: Options, accept: string,
                           decode: (response: Response, requestId?: string) => Promise<T>): Promise<T | null> {
   const started = performance.now()

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from memory.engagement_profiles import (AuthorizedPentestProfile, BugBountyProfile, CTFProfile, PrivateLabProfile,
-                                        ProfileDenied, apply_profile, check_operation, requires_approval)
+                                        ProfileDenied, apply_profile, check_operation)
 from memory.execution_authorization import ExecutionAuthorization
 from tests.support import OfflineCase
 from tests.test_execution import MemoryStore
@@ -101,14 +101,6 @@ class ProfileEvaluation(OfflineCase):
                             'curl https://app.example.test/', 'curl', 'green', NOW)
         self.assertEqual(denied.exception.code, 'program_policy_mismatch')
 
-    def test_approval_levels(self):
-        sensitive = scope_for(pentest())['engagement_profile']
-        self.assertTrue(requires_approval(sensitive, 'orange'))
-        self.assertFalse(requires_approval(sensitive, 'green'))
-        self.assertTrue(requires_approval({**sensitive, 'approval': 'all'}, 'green'))
-        self.assertFalse(requires_approval(None, 'orange'))          # legacy unprofiled behavior unchanged
-
-
 class CentralEnforcement(OfflineCase):
     def service(self, scope, *, dispatched=0):
         self.contexts = {'scope': scope, 'owner_id': 'owner'}
@@ -152,6 +144,7 @@ class CentralEnforcement(OfflineCase):
         service = self.service(scope_for(lab(approval='red_only')))
         command = 'curl http://192.168.77.20/'
         proposal = await service.propose('owner', 'engagement', command, 'curl')
+        await service.decide('owner', 'engagement', proposal.id, 'approve')
         self.contexts = {'scope': scope_for(lab(approval='red_only', ports=[80, 443]), revision=2), 'owner_id': 'owner'}
         with self.assertRaises(HTTPException) as denied:
             await service.execute('owner', 'engagement', command, 'curl', action_id=proposal.id)
@@ -170,6 +163,7 @@ class CentralEnforcement(OfflineCase):
         service = self.service(scope_for(lab(approval='red_only', limits={'max_operations_per_hour': 5})), dispatched=5)
         command = 'curl http://192.168.77.20/'
         proposal = await service.propose('owner', 'engagement', command, 'curl')
+        await service.decide('owner', 'engagement', proposal.id, 'approve')
         with self.assertRaises(HTTPException) as denied:
             await service.execute('owner', 'engagement', command, 'curl', action_id=proposal.id)
         self.assertEqual(denied.exception.status_code, 429)
@@ -181,6 +175,7 @@ class CentralEnforcement(OfflineCase):
         self.contexts = {'scope': scope_for(lab(approval='red_only')), 'owner_id': 'owner'}
         command = 'curl http://192.168.77.20/'
         proposal = await service.propose('owner', 'engagement', command, 'curl')
+        await service.decide('owner', 'engagement', proposal.id, 'approve')
         submitted = AsyncMock()
 
         async def dispatch(job_id, user_id, session_id, cmd, timeout, authorization_check):
@@ -197,10 +192,11 @@ class CentralEnforcement(OfflineCase):
         self.assertEqual(denied.exception.status_code, 403)
         submitted.assert_not_awaited()
 
-    async def test_unprofiled_engagement_keeps_legacy_behavior(self):
+    async def test_unprofiled_engagement_requires_human_approval(self):
         service = self.service({'targets': ['192.168.77.20'], 'exclusions': []})
         proposal = await service.propose('owner', 'engagement', 'curl http://192.168.77.20/', 'curl')
-        self.assertEqual(proposal.status, 'authorized')
+        self.assertEqual(proposal.status, 'pending')
+        self.worker.assert_not_awaited()
 
 
 class NoModelControlOfPermissions(OfflineCase):
@@ -262,11 +258,11 @@ class ProfileRequirement(OfflineCase):
         self.assertEqual(describe(None, True)['state'], 'profile_required')
         self.assertEqual(describe(None)['state'], 'legacy')
 
-    async def test_legacy_engagement_rules_are_unchanged_not_widened(self):
+    async def test_legacy_scope_still_limits_proposals(self):
         legacy = {'targets': ['192.168.77.20'], 'exclusions': []}
         service = self.service(legacy)
         self.assertEqual((await service.propose('owner', 'engagement', 'curl http://192.168.77.20/', 'curl')).status,
-                         'authorized')
+                         'pending')
         with self.assertRaises(HTTPException):          # omission of a profile grants nothing beyond the legacy scope
             await service.propose('owner', 'engagement', 'curl http://192.168.77.21/', 'curl')
 

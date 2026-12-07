@@ -16,5 +16,7 @@ class WorkerResourceTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):verify_limits(root=root)
                 (root/name).write_text(original)
             (root/'memory.max').write_text('1073741824');(root/'pids.max').write_text('128')
-            verify_limits(large=True,root=root)
+            verify_limits({'resources': {'memory_mib': 1024, 'pids': 128}}, root=root)
             with self.assertRaises(RuntimeError):verify_limits(root=root)
+            with self.assertRaises(RuntimeError):
+                verify_limits({'resources': {'memory_mib': 2048, 'pids': 128}}, root=root)

@@ -18,7 +18,7 @@ const context = {
  document:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelectorAll(){return [];},createElement:element,addEventListener(){}},
  localStorage:{getItem(k){return storage.get(k)||null;},setItem(k,v){storage.set(k,v);},removeItem(k){storage.delete(k);}},
  location:{protocol:'http:',host:'testserver'},window:{location:{}},
- prompt(message){return message.startsWith('Target')?'192.0.2.1':'';},confirm(){return true;},setTimeout(){},setInterval(){},console,atob,TextDecoder,
+ prompt(message){return message.startsWith('Target')?'192.0.2.1':'';},confirm(){return true;},setTimeout(){},setInterval(){},console,atob,TextDecoder,URLSearchParams,
  WebSocket:class {constructor(url){this.url=url;}send(data){this.sent=JSON.parse(data);}close(){}},
  async fetch(path,opts){
   requests.push({path,opts});
@@ -39,11 +39,13 @@ let source=fs.readFileSync('web/static/scripts/app.js','utf8');
 source=source.replace("document.addEventListener('DOMContentLoaded', boot);",'globalThis.testHooks={loadSessions,createNewSession,loadLLMKeys,connectAutoWS,sendMessage,runCommand,startAuto,stopAuto,commandForReview,showApprovalBanner,restoreRunStatus,updateAutoUI,handleAutoEvent,api,state};');
 vm.createContext(context);
 (async()=>{
+ context.window.location.search='?next=workspace&sid=case-1';
  vm.runInContext(fs.readFileSync('web/static/scripts/login.js','utf8'),context);
  context.document.getElementById('username').value='test-user';
  context.document.getElementById('password').value='test-only-input';
  await context.doLogin();
  assert.equal(storage.get('pentestai_token'),'test-token');
+ assert.equal(context.window.location.href,'/mission-workspace?sid=case-1');
  vm.runInContext(source,context);
  const h=context.testHooks;
  assert.equal(h.state.token,'test-token');

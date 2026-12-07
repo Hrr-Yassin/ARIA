@@ -1,6 +1,6 @@
 # ARIA Project Guide
 
-ARIA is a research workspace for reviewing the security of authorized web applications and APIs. It brings captured traffic, evidence, specialist analysis, and human-reviewed reports into one place. **Mission Control** is the browser interface. You choose the engagement, review what the evidence supports, and decide what is ready to sign off.
+ARIA helps security engineers investigate authorized environments and reason from evidence. Start with the mission objective, record what is known and uncertain, and check each conclusion against its sources. **Mission Control** includes retained traffic, evidence review, and report sign-off. [Official goal](../GOALS.md) · [vNext architecture](ARIA-VNEXT.md)
 
 ## How ARIA works
 

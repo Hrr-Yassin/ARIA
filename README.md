@@ -1,6 +1,10 @@
 # ARIA
 
-**A research prototype for human-reviewed security assessments that links engagement scope, evidence, and report sign-off in one workspace.**
+**An adaptive cybersecurity investigation and reasoning platform for authorized environments.**
+
+ARIA helps security engineers frame objectives, organize technical knowledge, interpret observations, revise hypotheses, and reach conclusions that can be checked against evidence. [Official goal](GOALS.md) · [vNext architecture and migration](docs/ARIA-VNEXT.md)
+
+Open **Mission Workspace** to save a brief, review objectives and their evidence, and inspect the mission history. Mission Control remains available for retained traffic, reports, and existing engagement records. [Local workspace](http://127.0.0.1:7000/mission-workspace)
 
 [Mission Control tour](#mission-control-tour) · [Verified results](#verified-results) · [How it works](#how-it-works) · [Run locally](#run-aria-locally)
 

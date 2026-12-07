@@ -49,8 +49,8 @@ class Storage(MemoryRunBackend):
         return await super().claim_restore(*args, **kwargs)
 
 
-def planning_after(steps):
-    return lambda snapshot: snapshot['run_state'] == 'planning' and snapshot['successful_steps'] >= steps
+def awaiting_first_approval(snapshot):
+    return snapshot['run_state'] == 'awaiting_approval' and snapshot['successful_steps'] == 0
 
 
 class StorageOutageTests(MappingCase):
@@ -72,8 +72,22 @@ class StorageOutageTests(MappingCase):
             await asyncio.sleep(0.01)
         self.fail('the final state was never saved')
 
+    async def reject_pending_and_finish(self, engine, superseded=None):
+        async with asyncio.timeout(3):
+            while not (pending := engine.get_pending_approvals(SID)):
+                await asyncio.sleep(0.01)
+        self.assertEqual(len(pending), 1)
+        if superseded is not None:
+            self.assertNotEqual(pending[0]['action_id'], superseded)
+            stale = await engine.provide_approval_decision(SID, superseded, 'reject', '', user_id=OWNER)
+            self.assertEqual(stale['status'], 'error')
+        result = await engine.provide_approval_decision(SID, pending[0]['action_id'], 'reject', '', user_id=OWNER)
+        self.assertEqual(result['status'], 'recorded')
+        status = await self.finish(engine)
+        self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'human_rejected'))
+
     async def test_a_run_that_ends_during_an_outage_is_saved_when_storage_returns(self):
-        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
+        with self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
             engine = await self.start()
             status = await self.finish(engine)
             self.assertEqual((status['active'], status['run_state'], status['reason_code']), (False, 'blocked', 'run_interrupted'))
@@ -84,13 +98,14 @@ class StorageOutageTests(MappingCase):
             await self.settled(engine)
             saved = await lab.backend.latest(SID)
             self.assertEqual((saved['active'], saved['run_state'], saved['reason_code']), (False, 'blocked', 'run_interrupted'))
+            original = next(iter(lab.auth.rows))
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
-            self.assertEqual((await self.finish(engine))['run_state'], 'completed')
-        self.assertEqual(sorted(set(lab.sent)), sorted(lab.sent), 'nothing was requested twice')
+            await self.reject_pending_and_finish(engine, superseded=original)
+        self.assertEqual(lab.sent, [])
 
     async def test_start_and_restore_settle_the_old_run_first(self):
         for action in ('start', 'restore'):
-            with self.subTest(action=action), self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
+            with self.subTest(action=action), self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
                 engine = await self.start()
                 await self.finish(engine)
                 arguments = {'goal': 'web_mapping', 'target': '192.0.2.10'} if action == 'start' else {}
@@ -100,28 +115,31 @@ class StorageOutageTests(MappingCase):
                 lab.backend.down = False
                 answer = await getattr(engine, action)(SID, OWNER, **arguments)
                 self.assertEqual((answer['status'], engine._unsaved), ({'start': 'started', 'restore': 'restored'}[action], {}))
-                self.assertEqual((await self.finish(engine))['run_state'], 'completed')
-                self.assertEqual(sorted(set(lab.sent)), sorted(lab.sent))
+                await self.reject_pending_and_finish(engine)
+                self.assertEqual(lab.sent, [])
                 await engine.shutdown()
 
     async def test_without_the_retained_state_the_engagement_would_stay_stuck(self):
         """The defect this repairs: the durable record says active, and nobody is left to change it."""
-        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae.AutonomousEngine, '_retain_final', lambda *_: None):
+        with self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae.AutonomousEngine, '_retain_final', lambda *_: None):
             engine = await self.start()
             await self.finish(engine)
             lab.backend.down = False
             with self.assertRaises(CheckpointConflict):
                 await engine.start(SID, OWNER, goal='web_mapping', target='192.0.2.10')
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'already_running')
+            self.assertEqual(lab.sent, [])
 
     async def test_an_outage_during_a_request_stays_uncertain_and_is_not_resumed(self):
-        with self.lab(SITE) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
+        with self.lab({'/': html('/b'), '/b': html()}) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
             async def during(url):
                 if url.endswith('/b'):
                     lab.backend.down = True
                     raise ConnectionResetError('job store went away')
             lab.before = during
             engine = await self.start()
+            await self.approve_fixture_observation(engine, '/')
+            await self.approve_fixture_observation(engine, '/b')
             status = await self.finish(engine)
             self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'worker_outcome_unreconciled'))
             lab.backend.down, lab.before = False, None
@@ -133,45 +151,47 @@ class StorageOutageTests(MappingCase):
     async def test_an_outage_after_the_result_was_recorded_is_resumable(self):
         def recorded(snapshot):
             return snapshot['run_state'] == 'executing' and snapshot['last_action_id'] in snapshot['evidence_job_ids'] and snapshot['successful_steps'] >= 2
-        with self.lab(SITE, recorded) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
+        site = {'/': html('/b'), '/b': html('/c'), '/c': html()}
+        with self.lab(site, recorded) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600), \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
             engine = await self.start()
+            await self.approve_fixture_observation(engine, '/')
+            await self.approve_fixture_observation(engine, '/b')
             self.assertEqual((await self.finish(engine))['reason_code'], 'run_interrupted')
             lab.backend.down = False
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
+            await self.approve_fixture_observation(engine, '/c')
             self.assertEqual((await self.finish(engine))['run_state'], 'completed')
-        self.assertEqual(sorted(set(lab.sent)), sorted(lab.sent))
+        self.assertEqual(lab.sent, ['/', '/b', '/c'])
 
     async def test_the_authorization_gate_keeps_its_own_reason_and_the_end_is_still_saved(self):
         with self.lab(SITE) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
             engine = await self.start()
-            state = engine._runs[SID]
-            original = ae.execution_authorization._context
 
-            async def failing(*args, **kwargs):
-                if state.successful_steps >= 2 and state.run_state != 'executing':
-                    lab.backend.down = True
-                    raise HTTPException(503, 'Authorization storage unavailable')
-                return await original(*args, **kwargs)
+            async def failing(*_args, **_kwargs):
+                lab.backend.down = True
+                raise HTTPException(503, 'Authorization storage unavailable')
             with patch.object(ae.execution_authorization, '_context', failing):
                 status = await self.finish(engine)
             self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'authorization_storage_unavailable'))
             lab.backend.down = False
             await self.settled(engine)
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'rejected', 'the gate decides; a person starts again')
-            self.assertEqual((await self.finish(await self.start(engine=engine)))['run_state'], 'completed')
-        self.assertEqual(sorted(set(lab.sent)), sorted(lab.sent))
+            await self.reject_pending_and_finish(await self.start(engine=engine))
+        self.assertEqual(lab.sent, [])
 
     async def test_another_writer_wins_over_a_late_final_save(self):
-        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
+        with self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
             engine = await self.start()
             await self.finish(engine)
             lab.backend.save = AsyncMock(side_effect=CheckpointConflict('Checkpoint writer was fenced by recovery', code='checkpoint_stale'))
             await self.settled(engine)
             await asyncio.sleep(0.05)
             self.assertEqual(lab.backend.save.await_count, 1)
+            self.assertEqual(lab.sent, [])
 
     async def test_subscribers_learn_the_end_once_it_is_durable_and_shutdown_stops_waiting(self):
-        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
+        with self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 0.01):
             engine = await self.start()
             queue = asyncio.Queue(maxsize=200)
             engine._runs[SID].subscribers.add(queue)
@@ -186,14 +206,13 @@ class StorageOutageTests(MappingCase):
             savings = [saving for _, saving in engine._unsaved.values()]
             await asyncio.wait_for(engine.shutdown(), 5)
             self.assertTrue(savings and all(saving.done() for saving in savings))
+            self.assertEqual(lab.sent, [])
 
     async def test_an_ordinary_error_is_still_a_failed_run(self):
-        with self.lab(SITE) as lab:
-            async def bug(url):
-                raise KeyError('a defect')
-            lab.before = bug
+        with self.lab(SITE) as lab, patch.object(ae.AutonomousEngine, '_plan_next_step', side_effect=KeyError('a defect')):
             status = await self.map()
         self.assertEqual((status['run_state'], status['reason_code']), ('failed', 'run_error'))
+        self.assertEqual(lab.sent, [])
 
     async def test_a_stop_already_decided_keeps_its_own_reason(self):
         state = ae.SessionRunState(SID, OWNER, 'web_mapping', '192.0.2.10', 'expert')
@@ -212,7 +231,7 @@ class StorageOutageTests(MappingCase):
                 self.assertEqual((state.run_state, state.reason_code), ('blocked', expected))
 
     async def test_a_run_cancelled_during_an_outage_cannot_be_restored(self):
-        with self.lab(SITE, planning_after(2)) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
+        with self.lab(SITE, awaiting_first_approval) as lab, patch.object(ae, 'FINAL_SAVE_SECONDS', 600):
             engine = await self.start()
             trip = lab.backend.trip
 
@@ -226,6 +245,7 @@ class StorageOutageTests(MappingCase):
             lab.backend.down = False
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'rejected')
             await engine.shutdown()
+            self.assertEqual(lab.sent, [])
 
     def test_only_unreachable_storage_counts_as_an_outage(self):
         def chained(kind, cause):
@@ -413,21 +433,24 @@ class DispatchCertaintyTests(OfflineCase):
 
 class WorkerOutageMappingTests(MappingCase):
     async def test_mapping_continues_after_the_worker_was_away_before_a_dispatch(self):
-        with self.lab(SITE) as lab:
+        with self.lab({'/': html('/b'), '/b': html()}) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
             async def away(url):
                 if url.endswith('/b') and not lab.outage:
                     lab.outage = True
                     raise HTTPException(503, 'Worker is unavailable; nothing was dispatched')
             lab.before = away
             engine = await self.start()
+            await self.approve_fixture_observation(engine, '/')
+            before_outage = await self.approve_fixture_observation(engine, '/b')
             status = await self.finish(engine)
             self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'worker_unavailable'))
             lab.before, lab.outage = None, False
             lab.sent.remove('/b')  # The lab records the attempt; the worker never received it.
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
+            after_outage = await self.approve_fixture_observation(engine, '/b')
+            self.assertNotEqual(before_outage, after_outage)
             self.assertEqual((await self.finish(engine))['run_state'], 'completed')
-        self.assertEqual(sorted(set(lab.sent)), sorted(lab.sent))
-        self.assertIn('/b', lab.sent)
+        self.assertEqual(lab.sent, ['/', '/b'])
 
     async def test_a_start_that_never_reached_the_worker_is_not_restorable(self):
         with self.lab({'/': html()}) as lab:

@@ -5,6 +5,7 @@ import re
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
+from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
@@ -164,20 +165,29 @@ def har_metadata_content(capture_id: str, summary: dict) -> str:
     return canonical({'source': HAR_SOURCE, 'capture_id': capture_id, 'metadata': summary}).decode()
 
 
-def verified_har_inspection(sid: str, capture_id: str, summary: object, sealed: object) -> dict | None:
+def inspect_har_seal(sid: str, capture_id: str, summary: object, sealed: object
+                     ) -> tuple[Literal['verified', 'blocked', 'contradicted'], dict | None]:
+    """Distinguish an unreadable seal from an authenticated binding mismatch."""
     if not isinstance(summary, dict) or not isinstance(sealed, str):
-        return None
+        return 'blocked', None
     try:
-        payload = mapping(json.loads(evidence_cipher().decrypt(sealed.encode())))
-        if (payload.get('session_id'), payload.get('capture_id')) != (sid, capture_id):
-            return None
+        plaintext = evidence_cipher().decrypt(sealed.encode())
+    except (InvalidToken, UnicodeError):
+        return 'blocked', None
+    try:
+        payload = mapping(json.loads(plaintext))
         bound_summary = payload.get('summary')
-        if not isinstance(bound_summary, dict) or canonical(bound_summary) != canonical(summary):
-            return None
-    except (InvalidToken, ValueError, TypeError, RecursionError):
-        return None
+        if ((payload.get('session_id'), payload.get('capture_id')) != (sid, capture_id)
+                or not isinstance(bound_summary, dict) or canonical(bound_summary) != canonical(summary)):
+            return 'contradicted', None
+    except (ValueError, TypeError, RecursionError):
+        return 'contradicted', None
     inspection = mapping(payload.get('inspection'))
-    return inspection if set(inspection) == {'request', 'response'} else None
+    return ('verified', inspection) if set(inspection) == {'request', 'response'} else ('contradicted', None)
+
+
+def verified_har_inspection(sid: str, capture_id: str, summary: object, sealed: object) -> dict | None:
+    return inspect_har_seal(sid, capture_id, summary, sealed)[1]
 
 
 async def retain_har(sid: str, owner: str, archive: object, include_bodies: bool) -> dict:

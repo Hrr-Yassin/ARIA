@@ -1,8 +1,8 @@
-"""SQL-serialized accounting for every physical pool call, including failover.
+"""SQL-serialized accounting for every physical OpenRouter call.
 
 Reservations are never refunded: missing usage, crashes and cancelled calls remain
-charged at their declared ceiling. OpenRouter requires authenticated expiring
-provider quotes; other hosted providers retain owner-entered conservative rates.
+charged at their declared ceiling. New attempts require authenticated expiring
+provider quotes. Historical attempts remain readable and reconcilable.
 """
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -18,11 +18,12 @@ from pydantic import Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from memory.access_scope import DEFENSIVE_ASSISTANCE
 from memory.database_models import (
     AutonomousCampaign, DecisionLog, PentestSession, UserAPIKey, async_session,
 )
 from memory.program_policy import owned_engagement
-from memory.team_tasks import Strict, public
+from memory.team_tasks import Strict, digest, public
 
 engagement_context = ContextVar('aria_model_engagement', default=None)
 task_context = ContextVar('aria_model_task', default=None)
@@ -70,6 +71,11 @@ class ModelLimits(Strict):
         if len(keys) != len(set(keys)):
             raise ValueError('Use exactly one tariff per provider/model')
         return self
+
+
+def _budget_revision(sid: str, metadata: dict) -> str:
+    return digest({'session_id': sid, 'limits': metadata.get('model_limits'),
+                   'approved_at': metadata.get('model_budget_approved_at')})
 
 
 def reservation_ceiling(prompt: str, system: str, rate: int) -> tuple[int, int]:
@@ -122,9 +128,11 @@ def admission_snapshot(metadata: dict, limits: ModelLimits, selection: dict) -> 
                      ('cost_microusd', limits.max_cost_microusd, 'reserved_cost_microusd'))}
     provider, model = selection['provider'], selection['model']
     tariff = next((item for item in limits.tariffs if item.provider == provider and item.model == model), None)
-    rate = 0 if provider == 'local' else tariff.microusd_per_million if tariff else None
+    rate = tariff.microusd_per_million if provider == 'openrouter' and tariff else None
     minimum_tokens, minimum_cost = reservation_ceiling('', '', rate or 0)
     reasons = []
+    if provider != 'openrouter':
+        reasons.append('openrouter_required')
     if invalid:
         reasons.append('accounting_inconsistent')
     else:
@@ -137,7 +145,7 @@ def admission_snapshot(metadata: dict, limits: ModelLimits, selection: dict) -> 
         if rate is not None and remaining['cost_microusd'] < minimum_cost:
             reasons.append('cost_reservation_floor')
     prerequisites = []
-    if provider != 'local' and tariff is None:
+    if provider == 'openrouter' and tariff is None:
         prerequisites.append('model_tariff_missing')
     elif provider == 'openrouter':
         from llm.provider_tariffs import checked_quote
@@ -210,6 +218,46 @@ def _pending_attempts(attempts: dict[str, DecisionLog]) -> list[str]:
             if row.metadata_['state'] == 'reserved' or _needs_settlement(row.metadata_)]
 
 
+def _mission_analysis_attempts(sid: str, owner: str, request_id: str):
+    return (DecisionLog.session_id == sid, DecisionLog.user_id == owner,
+            DecisionLog.decision_type == 'model_attempt',
+            DecisionLog.metadata_['run_id'].as_string() == request_id)
+
+
+def _uses_mission_model(session: PentestSession) -> bool:
+    metadata = getattr(session, 'metadata_', None) or {}
+    return (getattr(session, 'context_type', None) == DEFENSIVE_ASSISTANCE
+            or metadata.get('cognition_configured') is True)
+
+
+async def reconciled_analysis_attempt(db: AsyncSession, sid: str, owner: str,
+                                      request_id: str, model: str) -> dict | None:
+    """Check an abandoned analysis under the owned-session lock, without provider I/O."""
+    attempts = (await db.scalars(select(DecisionLog.metadata_).where(
+        *_mission_analysis_attempts(sid, owner, request_id)).limit(2))).all()
+    if not attempts:
+        return None
+    attempt = attempts[0]
+    if (len(attempts) != 1 or not isinstance(attempt, dict) or not attempt.get('id')
+            or attempt.get('provider') != 'openrouter' or attempt.get('model') != model):
+        raise HTTPException(409, 'The analysis model reservation is inconsistent')
+    if attempt.get('state') not in {'failed', 'succeeded'} or _needs_settlement(attempt):
+        raise HTTPException(409, 'Resolve the model reservation in accounting first')
+    return {'attempt_id': attempt['id'], 'state': attempt['state']}
+
+
+async def _mission_limits(db: AsyncSession, session: PentestSession, sid: str,
+                          owner: str, limits: ModelLimits) -> tuple[ModelLimits, str | None]:
+    if not _uses_mission_model(session):
+        return limits, None
+    from memory.mission_cognition import mission_cognition
+    configuration = await mission_cognition.configuration_locked(db, sid, owner)
+    if not configuration:
+        return limits.model_copy(update={'max_cost_microusd': 0}), None
+    cap = min(limits.max_cost_microusd, configuration['budget_microusd'])
+    return limits.model_copy(update={'max_cost_microusd': cap}), configuration['model_id']
+
+
 def _receipt_binding(attempt: dict) -> tuple[str, str, str]:
     from llm.openrouter_client import valid_generation_id
 
@@ -244,14 +292,24 @@ def _receipt_matches(attempt: dict, receipt: dict) -> bool:
 
 
 class ModelAccounting:
-    async def configure(self, sid: str, owner: str, limits: ModelLimits) -> dict:
+    async def configure(self, sid: str, owner: str, limits: ModelLimits, *, expected_revision: str | None = None) -> dict:
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
             metadata = dict(session.metadata_ or {})
+            if expected_revision is not None and expected_revision != _budget_revision(sid, metadata):
+                raise HTTPException(409, {'code': 'model_budget_stale',
+                                          'message': 'The model budget changed. Reload it before approving new limits.'})
+            if any(tariff.provider != 'openrouter' for tariff in limits.tariffs):
+                raise HTTPException(409, {'code': 'openrouter_required',
+                                          'message': 'Approve pricing for OpenRouter models only'})
+            if _uses_mission_model(session) and limits.tariffs:
+                _, selected_model = await _mission_limits(db, session, sid, owner, limits)
+                if any(tariff.model != selected_model for tariff in limits.tariffs):
+                    raise HTTPException(409, {'code': 'mission_model_purpose_required',
+                                              'message': 'Approve pricing only for the fixed mission OpenRouter model'})
             from llm.provider_tariffs import checked_quote
             for tariff in limits.tariffs:
-                if tariff.provider == 'openrouter':
-                    checked_quote(metadata, tariff)
+                checked_quote(metadata, tariff)
             metadata['model_limits'] = limits.model_dump()
             metadata['model_budget_approved_at'] = datetime.now(timezone.utc).isoformat()
             metadata['model_budget_source'] = 'owner'   # tariffs now change only with owner approval
@@ -263,21 +321,66 @@ class ModelAccounting:
 
     async def reserve(self, owner: str, provider: str, model: str, prompt: str, system: str, *,
                       check_only: bool = False, provider_key_id: str | None = None) -> dict:
+        from config.settings import settings
+        from llm.mission_understanding import mission_extraction
+        from llm.planner_errors import public_error
+        from llm.provider_tariffs import checked_quote, valid_mission_model
+
         context = engagement_context.get()
         if not context or context['owner'] != owner:
             raise HTTPException(403, 'An owner-bound model engagement is required')
+        extraction = mission_extraction.get()
+        if provider != 'openrouter' or (settings.LLM_ROUTING == 'local' and extraction is None):
+            raise HTTPException(409, {'code': 'openrouter_required', 'message': public_error('openrouter_required')})
+        if not valid_mission_model(model):
+            raise HTTPException(409, {'code': 'model_not_configured', 'message': public_error('model_not_configured')})
         sid = context['session_id']
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
             metadata = dict(session.metadata_ or {})
             from llm.saved_review_privacy import saved_review
-            if saved_review.get() and (not metadata.get('model_budget_approved_at') or
-                                       not isinstance(metadata.get('model_limits'), dict)):
+            if _uses_mission_model(session) and extraction is None:
+                raise HTTPException(403, {'code': 'mission_model_purpose_required',
+                                          'message': 'Model access requires a consented mission analysis'})
+            mission_cap = None
+            if extraction:
+                from memory.mission_context import require_reference_sharing
+                from memory.mission_cognition import mission_cognition
+                state = await mission_cognition.analysis_state_locked(db, sid, owner)
+                configuration = state.get('configuration') if state else None
+                pending = state.get('analysis_request') if state else None
+                if (not configuration or not pending or state['status'] != 'active'
+                        or pending['status'] != 'pending' or pending['generation'] != state['generation']
+                        or pending['id'] != extraction.request_id or pending['role'] != extraction.role
+                        or pending.get('excerpt_sha256') != extraction.excerpt_sha256
+                        or model != extraction.model
+                        or model != configuration['model_id'] or model != pending['model_id']):
+                    raise HTTPException(409, {'code': 'mission_analysis_stale',
+                                              'message': 'The mission model request is absent or superseded'})
+                await require_reference_sharing(db, owner, state.get('intake'))
+                previous = await db.scalar(select(DecisionLog.id).where(
+                    *_mission_analysis_attempts(sid, owner, extraction.request_id)).limit(1))
+                if previous is not None:
+                    raise HTTPException(409, {'code': 'mission_analysis_stale',
+                                              'message': 'This request already has a recorded model reservation'})
+                if pending.get('passage') is not None:
+                    try:
+                        retained = await mission_cognition.analysis_passage_locked(db, sid, owner, state, pending['passage'])
+                        if retained != extraction.excerpt:
+                            raise HTTPException(409, 'The retained text no longer matches the approved excerpt')
+                    except HTTPException as error:
+                        if error.status_code != 409:
+                            raise
+                        raise HTTPException(409, {'code': 'mission_analysis_stale',
+                                                  'message': 'The approved passage is no longer available'}) from None
+                mission_cap = configuration['budget_microusd']
+            if (saved_review.get() or extraction) and (not metadata.get('model_budget_approved_at') or
+                                                       not isinstance(metadata.get('model_limits'), dict)):
                 raise HTTPException(409, {'code': 'model_budget_approval_required',
-                                          'message': 'Approve a model budget before running a saved review'})
+                                          'message': 'Approve a model budget before requesting model analysis'})
             from memory.engagement_profiles import stored_profile
             profile = stored_profile(getattr(session, 'scope', None) or {})
-            if profile and profile.get('model_sharing') != 'redacted_metadata' and provider != 'local':
+            if profile and profile.get('model_sharing') != 'redacted_metadata':
                 # A profile can only restrict sharing; it never relaxes the application data policy.
                 raise HTTPException(403, {'code': 'model_provider_sharing_denied',
                                           'message': 'The engagement authorization profile denies model provider sharing'})
@@ -289,21 +392,17 @@ class ModelAccounting:
                 if policy['provider_sharing'] != 'redacted_metadata':
                     raise HTTPException(403, {'code': 'model_provider_sharing_denied',
                                               'message': 'Application map policy denies model provider sharing'})
-                if any(secret and secret in prompt + system for secret in known_secrets(state)):
+                sharing_input = prompt + system + (extraction.excerpt if extraction else '')
+                if any(secret and secret in sharing_input for secret in known_secrets(state)):
                     raise HTTPException(403, 'Registered identity credential cannot enter provider context')
             limits = ModelLimits.model_validate(metadata.get('model_limits', {}))
             tariffs = [t for t in limits.tariffs if t.provider == provider and t.model == model]
-            if provider != 'local' and len(tariffs) != 1:
-                raise HTTPException(409, {'code': 'model_tariff_missing', 'message': 'Configure exactly one conservative tariff for this provider/model'})
-            quote = None
-            if provider == 'openrouter':
-                from llm.provider_tariffs import checked_quote
-                quote = checked_quote(metadata, tariffs[0])
-            schema_text = ''
-            if provider == 'openrouter':
-                from llm.base_llm import response_schema
-                schema_text = json.dumps(response_schema.get() or {}, ensure_ascii=True)
-            tokens, cost = reservation_ceiling(prompt, system + schema_text, 0 if provider == 'local' else tariffs[0].microusd_per_million)
+            if len(tariffs) != 1:
+                raise HTTPException(409, {'code': 'model_tariff_missing', 'message': 'Approve the tariff for this OpenRouter model'})
+            quote = checked_quote(metadata, tariffs[0])
+            from llm.base_llm import response_schema
+            schema_text = json.dumps(response_schema.get() or {}, ensure_ascii=True)
+            tokens, cost = reservation_ceiling(prompt, system + schema_text, tariffs[0].microusd_per_million)
             raw_usage = metadata.get('model_usage')
             used, invalid = _read_usage(raw_usage)
             if isinstance(raw_usage, dict) and isinstance(raw_usage.get('tasks'), dict):
@@ -321,9 +420,10 @@ class ModelAccounting:
                     'message': ('Engagement accounting stopped after unknown usage'
                                 if inconsistent
                                 else 'Engagement model budget exhausted')})
+            cost_cap = min(limits.max_cost_microusd, mission_cap) if mission_cap is not None else limits.max_cost_microusd
             if (used['calls'] + 1 > limits.max_calls
                     or used['reserved_tokens'] + tokens > limits.max_tokens
-                    or used['reserved_cost_microusd'] + cost > limits.max_cost_microusd):
+                    or used['reserved_cost_microusd'] + cost > cost_cap):
                 raise HTTPException(429, {'code': 'model_budget_exhausted', 'message': 'Engagement model budget exhausted'})
             campaign_id = metadata.get('active_campaign_id')
             if campaign_id:
@@ -368,10 +468,9 @@ class ModelAccounting:
             if isinstance(logical, dict):
                 attempt['logical_request_id'] = logical['id']
                 attempt['attempt_index'] = logical['reserved_attempts'] + 1
-            if quote:
-                attempt['tariff'] = quote
-                if provider_key_id is not None:
-                    attempt['provider_key_id'] = provider_key_id
+            attempt['tariff'] = quote
+            if provider_key_id is not None:
+                attempt['provider_key_id'] = provider_key_id
             db.add(DecisionLog(id=attempt['id'], session_id=sid, user_id=owner,
                                decision_type='model_attempt', metadata_=attempt))
             await db.commit()  # Required before physical provider I/O.
@@ -473,8 +572,9 @@ class ModelAccounting:
             if tasks is not None and not isinstance(tasks, dict):
                 invalid = True
             try:
-                limits = ModelLimits.model_validate(
-                    metadata.get('model_limits', {})).model_dump()
+                limits, _ = await _mission_limits(db, session, sid, owner,
+                                                 ModelLimits.model_validate(metadata.get('model_limits', {})))
+                limits = limits.model_dump()
             except Exception:  # noqa: BLE001 - monitoring must stay readable
                 limits = {}
                 invalid = True
@@ -492,6 +592,8 @@ class ModelAccounting:
 
     async def status(self, sid: str, owner: str) -> dict:
         from config.settings import settings
+        from llm.provider_tariffs import valid_mission_model
+
         async with async_session() as db:
             session = await owned_engagement(db, sid, owner)
             rows = (await db.execute(select(DecisionLog).where(DecisionLog.session_id == sid, DecisionLog.user_id == owner,
@@ -499,27 +601,31 @@ class ModelAccounting:
                 DecisionLog.created_at.desc(), DecisionLog.id.desc()).limit(MAX_ATTEMPTS))).scalars().all()
             metadata = session.metadata_ or {}
             limits = ModelLimits.model_validate(metadata.get('model_limits', {}))
-            selection = ({'provider': 'local', 'model': settings.LOCAL_LLM_MODEL}
-                         if settings.LLM_ROUTING == 'local' else
-                         {'provider': 'openrouter', 'model': settings.OPENROUTER_MODEL})
+            limits, mission_model = await _mission_limits(db, session, sid, owner, limits)
+            pinned = _uses_mission_model(session)
+            selection = {'provider': 'openrouter', 'model': mission_model if pinned else settings.OPENROUTER_MODEL}
             admission = admission_snapshot(metadata, limits, selection)
+            if not pinned and settings.LLM_ROUTING == 'local':
+                admission['reasons'].append('openrouter_required')
+            elif not valid_mission_model(selection['model']):
+                admission['reasons'].append('model_not_configured')
             policy = {'state': 'unconfigured'}
             from memory.engagement_profiles import stored_profile
             profile = stored_profile(getattr(session, 'scope', None) or {})
-            if profile and profile.get('model_sharing') != 'redacted_metadata' and selection['provider'] != 'local':
+            if profile and profile.get('model_sharing') != 'redacted_metadata':
                 admission['reasons'].append('profile_model_sharing_denied')
-                admission['state'] = 'blocked'
             if metadata.get('application_mapping'):
                 state, policy = await _stored_application_data_policy(db, sid)
                 if state is None:
                     admission['reasons'].append('model_provider_sharing_unavailable')
                 elif policy['provider_sharing'] != 'redacted_metadata':
                     admission['reasons'].append('model_provider_sharing_denied')
-                if admission['reasons']:
-                    admission['state'] = 'blocked'
+            if admission['reasons']:
+                admission['state'] = 'blocked'
             return {'limits': limits.model_dump(), 'configured_selection': selection,
                     'admission': admission, 'application_data_policy': policy,
                     'tariff_quotes': metadata.get('model_tariffs', {}),
+                    'revision': _budget_revision(sid, metadata),
                     'approved_at': metadata.get('model_budget_approved_at'),
                     'usage': metadata.get('model_usage', {}),
                     'attempts': [{key: value for key, value in row.metadata_.items() if key != 'provider_key_id'}

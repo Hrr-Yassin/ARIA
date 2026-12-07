@@ -107,7 +107,6 @@ const el = {
   maxStepsValue: $('max-steps-value'),
   riskThreshold: $('risk-threshold'),
   llmKeysList:   $('llm-keys-list'),
-  newKeyProvider:$('new-key-provider'),
   newKeyValue:   $('new-key-value'),
   newKeyLabel:   $('new-key-label'),
   newKeyAdd:     $('new-key-add'),
@@ -1572,7 +1571,8 @@ async function loadLLMKeys() {
       const row = document.createElement('div');
       row.className = 'form-row';
       const lbl = document.createElement('span');
-      lbl.textContent = `${k.provider}: ${k.label || '(no label)'} · ${k.is_active ? 'active' : 'disabled'}`;
+      const state = k.provider_available === false ? 'retired provider' : k.is_active ? 'active' : 'disabled';
+      lbl.textContent = `${k.provider}: ${k.label || '(no label)'} · ${state}`;
       row.appendChild(lbl);
       const del = document.createElement('button');
       del.className = 'btn btn-ghost';
@@ -1596,14 +1596,13 @@ async function deleteKey(keyId) {
   }
 }
 async function addKey() {
-  const provider = el.newKeyProvider.value;
   const apiKey = el.newKeyValue.value.trim();
   const label = el.newKeyLabel.value.trim();
   if (!apiKey) { toast('warn', 'Empty key', ''); return; }
   try {
     await api('/api/keys/', {
       method: 'POST',
-      body: { provider, api_key: apiKey, label },
+      body: { provider: 'openrouter', api_key: apiKey, label },
     });
     el.newKeyValue.value = '';
     el.newKeyLabel.value = '';

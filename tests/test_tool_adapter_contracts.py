@@ -97,10 +97,18 @@ class AdapterContractTests(OfflineCase):
         self.assertEqual((await self.client.post('/api/tool-operations/proposals',json=payload)).status_code,401)
         app.dependency_overrides[get_current_user]=lambda:OWNER
         self.addCleanup(app.dependency_overrides.clear)
-        with patch('api.routers.tool_operations.tool_operations',self.bridge):
+        with patch('api.routers.tool_operations.tool_operations',self.bridge), \
+                patch('api.routers.pentest.execution_authorization', self.auth):
             response=await self.client.post('/api/tool-operations/proposals',json=payload)
             self.assertEqual(response.status_code,200)
-            executed=await self.client.post('/api/tool-operations/execute',json={**payload,'action_id':response.json()['id']})
+            action_id = response.json()['id']
+            self.assertEqual((await self.client.post('/api/tool-operations/execute',
+                json={**payload,'action_id':action_id})).status_code,403)
+            self.assertEqual(self.runtime.creates, 0)
+            decision = await self.client.post(f'/api/execution/{action_id}/decision',
+                json={'session_id': self.sid, 'decision': 'approve'})
+            self.assertEqual(decision.status_code,200)
+            executed=await self.client.post('/api/tool-operations/execute',json={**payload,'action_id':action_id})
             self.assertEqual(executed.status_code,200)
             self.assertEqual(executed.json()['output']['error'],'none')
             denied=await self.client.post('/api/tool-operations/proposals',json={**payload,'session_id':'foreign'})

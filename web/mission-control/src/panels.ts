@@ -70,6 +70,8 @@ export const admissionReasons: Record<string, string> = {
   model_provider_sharing_unavailable: 'The saved application data policy is unavailable.',
   profile_model_sharing_denied: 'The authorization profile does not share engagement data with model providers.',
   model_tariff_missing: 'The configured model requires an approved tariff.',
+  openrouter_required: 'Legacy local routing is disabled. Configure OpenRouter before resuming inference.',
+  model_not_configured: 'Select a concrete OpenRouter model to continue.',
   model_tariff_invalid: 'The configured OpenRouter quote requires review.'
 }
 

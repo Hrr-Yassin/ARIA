@@ -25,8 +25,10 @@ class Settings(BaseSettings):
     # ── Redis ───────────────────────────────────────────────────────────
     REDIS_URL: str = Field(default="redis://localhost:6379/0", env="REDIS_URL")
     REDIS_SESSION_TTL: int = 86400 * 7
+    MISSION_REVIEW_QUEUE_ENABLED: bool = False
 
     # ── LLM defaults (users manage their own keys) ──────────────────────
+    # Historical adapter fixtures still use these defaults. Application inference uses OpenRouter.
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     OPENROUTER_MODEL: str = "deepseek/deepseek-v4-flash"
@@ -35,6 +37,7 @@ class Settings(BaseSettings):
     # each priced within OPENROUTER_ROUTE_PRICE_FACTOR of the cheapest; ceilings cover them all.
     OPENROUTER_ROUTE_ENDPOINTS: int = Field(default=4, ge=1, le=8)
     OPENROUTER_ROUTE_PRICE_FACTOR: float = Field(default=1.5, ge=1.0, le=3.0)
+    # Recognize legacy local deployments and block their inference until the operator opts into cloud routing.
     LLM_ROUTING: Literal["cloud", "local"] = "cloud"
     LOCAL_LLM_URL: str = "http://127.0.0.1:11434/v1"
     LOCAL_LLM_MODEL: str = ""

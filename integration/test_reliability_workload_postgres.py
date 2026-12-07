@@ -29,7 +29,7 @@ class ReliabilityWorkloadPostgres(unittest.IsolatedAsyncioTestCase):
         await engine.dispose()
 
     async def test_twelve_operation_lifecycles_are_complete_and_truthful(self):
-        from integration.reliability_workload import run_twelve_operations, EXPECTED
+        from integration.reliability_workload import EXPECTED, FIXTURE_MODEL, run_twelve_operations
         directory = Path(os.environ.get('ARIA_RELIABILITY_ARTIFACT_DIR',
             '.local-lab/operational-reliability/manual-' + uuid.uuid4().hex[:12]))
         report = await run_twelve_operations(directory)
@@ -47,8 +47,8 @@ class ReliabilityWorkloadPostgres(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['counters']['actual_agent_invocations'], 11)
         self.assertEqual(report['counters']['forbidden_network_attempts'], 0)
         self.assertEqual(report['workload_state'], 'blocked')
-        self.assertEqual(report['fixture_model_accounting']['configured_selection']['provider'], 'local')
-        self.assertEqual(report['fixture_model_accounting']['configured_selection']['model'], 'synthetic-fixture')
+        self.assertEqual(report['fixture_model_accounting']['configured_selection'], {
+            'provider': 'openrouter', 'model': FIXTURE_MODEL})
         attempts = report['fixture_model_accounting']['attempts']
         self.assertEqual(len({a['logical_request_id'] for a in attempts}), 10)
         self.assertTrue(all(a['attempt_index'] == 1 for a in attempts))

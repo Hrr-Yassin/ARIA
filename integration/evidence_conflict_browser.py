@@ -31,8 +31,9 @@ async def exercise(sid, owner, other, password, candidate, task, assets, output)
 
     @asynccontextmanager
     async def server():
-        async with loopback_server(with_staged_dashboard(restricted, assets)) as base:
-            yield base
+        with patch('api.main.MISSION_CONTROL_BUILD', assets):
+            async with loopback_server(with_staged_dashboard(restricted, assets)) as base:
+                yield base
 
     async def login(page, base, account):
         await page.goto(base + '/login?next=mission')
@@ -57,6 +58,12 @@ async def exercise(sid, owner, other, password, candidate, task, assets, output)
                 page = await context.new_page()
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 await login(page, base, owner)
+                await page.goto(f'{base}/mission-workspace?sid={sid}&view=reviews')
+                await expect(page.get_by_role('heading', name='Open evidence conflicts', exact=True)).to_be_visible()
+                await expect(page.get_by_text('Compare the conflicting retained observations', exact=True)).to_be_visible()
+                for ref in candidate['evidence_references']:
+                    await expect(page.get_by_text(ref, exact=True).first).to_be_visible()
+                await page.screenshot(path=output / 'vnext-open-evidence-conflict.png')
                 dialog = await inspect(page, base)
                 for ref in candidate['evidence_references']:
                     await expect(dialog.get_by_text(ref, exact=False).first).to_be_visible()
@@ -127,6 +134,7 @@ async def exercise(sid, owner, other, password, candidate, task, assets, output)
             (output / 'conflict-browser.json').write_text(json.dumps({
                 'chromium': browser.version, 'headless': False, 'sandbox': True, 'stale_response': 409,
                 'foreign_response': 404, 'mock_model_calls': 2, 'review_states': result['states'],
+                'workspace_rendered_open_conflict_with_both_citations': True,
                 'disposition_persisted_after_server_restart': True, 'page_errors': errors,
             }, indent=2) + '\n')
         finally:

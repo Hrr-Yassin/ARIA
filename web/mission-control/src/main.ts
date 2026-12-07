@@ -125,7 +125,8 @@ workLink.addEventListener('click', event => {
   event.preventDefault()
   go('workspace')
 })
-const sidebar = el('aside', 'sidebar', brand, nav, el('div', 'sidebar-bottom', workLink,
+const missionLink = link('Mission Workspace', '/mission-workspace', 'work-link')
+const sidebar = el('aside', 'sidebar', brand, nav, el('div', 'sidebar-bottom', missionLink, workLink,
   el('div', 'operator', avatar, el('div', '', operatorName, el('small', '', 'Signed-in operator'))), logout))
 const topbar = el('header', 'topbar', el('div', 'topbar-context', el('label', 'session-control',
   el('span', '', 'Session'), sessionPicker)), el('div', 'topbar-actions', connection, themeToggle, mode))
@@ -255,6 +256,7 @@ function render() {
     else anchor.removeAttribute('aria-current')
   }
   workLink.href = store.href('workspace')
+  missionLink.href = '/mission-workspace' + (store.sid ? '?sid=' + encodeURIComponent(store.sid) : '')
   const navMode = p.mode + ':' + current + ':' + narrow.matches
   if (navMode !== previousNavMode) {
     for (const { group, node } of groupNodes) {

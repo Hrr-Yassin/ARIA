@@ -1,7 +1,7 @@
 """Physical-call accounting, conservative reservations and unknown provider costs."""
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from llm.base_llm import usage_metrics
 from llm.engagement_budget import (
@@ -9,6 +9,10 @@ from llm.engagement_budget import (
 )
 from llm.pool_manager import LLMPoolManager
 from tests.support import OfflineCase
+from tests.test_provider_tariffs import fixture_quote
+
+
+MODEL = fixture_quote()[0]
 
 
 class EngagementBudgets(OfflineCase):
@@ -32,32 +36,38 @@ class EngagementBudgets(OfflineCase):
         await super().asyncTearDown()
 
     async def configure(self, **changes):
-        await self.accounting.configure('engagement','owner',ModelLimits(
-            tariffs=[{'provider':'groq','model':'test','microusd_per_million':1000000}],**changes))
+        from llm.provider_tariffs import select_quote
+
+        quote = select_quote(*fixture_quote())
+        self.session.metadata_['model_tariffs'] = {MODEL: quote}
+        await self.accounting.configure('engagement', 'owner', ModelLimits(tariffs=[{
+            'provider': 'openrouter', 'model': MODEL, 'quote_id': quote['id'],
+            'microusd_per_million': quote['microusd_per_million'],
+        }], **changes))
 
     async def test_limits_default_deny_unpriced_and_missing_engagement(self):
         with self.assertRaises(HTTPException):
-            await self.accounting.reserve('owner','groq','test','prompt','')
+            await self.accounting.reserve('owner', 'openrouter', MODEL,'prompt','')
         engagement_context.set(None)
         with self.assertRaises(HTTPException):
-            await self.accounting.reserve('owner','groq','test','prompt','')
+            await self.accounting.reserve('owner', 'openrouter', MODEL,'prompt','')
         self.assertEqual(self.rows,[])
 
-    async def test_saved_review_requires_explicit_budget_even_for_local_provider(self):
+    async def test_saved_review_requires_explicit_budget_before_openrouter(self):
         from llm.saved_review_privacy import saved_review
 
         token = saved_review.set(True)
         try:
             for check_only in (True, False):
                 with self.assertRaises(HTTPException) as error:
-                    await self.accounting.reserve('owner', 'local', 'test', 'prompt', '', check_only=check_only)
+                    await self.accounting.reserve('owner', 'openrouter', MODEL, 'prompt', '', check_only=check_only)
                 self.assertEqual(error.exception.detail['code'], 'model_budget_approval_required')
             self.assertEqual(self.rows, [])
             self.assertNotIn('model_usage', self.session.metadata_)
-            await self.accounting.configure('engagement', 'owner', ModelLimits(max_cost_microusd=0))
+            await self.configure()
             self.assertTrue((await self.accounting.reserve(
-                'owner', 'local', 'test', 'prompt', '', check_only=True))['ready'])
-            await self.accounting.reserve('owner', 'local', 'test', 'prompt', '')
+                'owner', 'openrouter', MODEL, 'prompt', '', check_only=True))['ready'])
+            await self.accounting.reserve('owner', 'openrouter', MODEL, 'prompt', '')
             self.assertEqual(self.session.metadata_['model_usage']['calls'], 1)
         finally:
             saved_review.reset(token)
@@ -79,7 +89,7 @@ class EngagementBudgets(OfflineCase):
         self.assertEqual(summary['attempts'], [])
         for check_only in (True, False):
             with self.assertRaises(HTTPException) as error:
-                await self.accounting.reserve('owner', 'local', 'test', 'prompt', '', check_only=check_only)
+                await self.accounting.reserve('owner', 'openrouter', MODEL, 'prompt', '', check_only=check_only)
             self.assertEqual(error.exception.status_code, 403)
             self.assertEqual(budget_error(error.exception), 'model_provider_sharing_denied')
         self.assertNotIn('model_usage', self.session.metadata_)
@@ -101,14 +111,14 @@ class EngagementBudgets(OfflineCase):
                 self.assertEqual(status['admission']['state'], 'blocked')
                 self.assertIn('model_provider_sharing_unavailable', status['admission']['reasons'])
                 with self.assertRaises(HTTPException) as error:
-                    await self.accounting.reserve('owner', 'local', 'test', 'prompt', '')
+                    await self.accounting.reserve('owner', 'openrouter', MODEL, 'prompt', '')
                 self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(self.rows, [])
         self.assertNotIn('model_usage', self.session.metadata_)
 
     async def test_reservations_survive_changed_limits_and_missing_usage(self):
         await self.configure(max_calls=1)
-        attempt=await self.accounting.reserve('owner','groq','test','prompt','')
+        attempt=await self.accounting.reserve('owner', 'openrouter', MODEL,'prompt','')
         self.assertEqual(self.session.metadata_['model_usage']['calls'],1)
         row=next(row for row in self.rows if row.id==attempt['id'])
         self.db.get=AsyncMock(return_value=row)
@@ -120,26 +130,26 @@ class EngagementBudgets(OfflineCase):
         await self.configure(max_calls=1)
         self.assertEqual(self.session.metadata_['model_usage']['reserved_tokens'],reserved)
         with self.assertRaises(HTTPException):
-            await ModelAccounting().reserve('owner','groq','test','next','')
+            await ModelAccounting().reserve('owner', 'openrouter', MODEL,'next','')
         await self.accounting.settle(attempt,{'success':False})
         self.assertEqual(self.session.metadata_['model_usage']['unknown_cost_calls'],1)
 
     async def test_hosted_missing_cost_stops_even_with_known_tokens(self):
         from llm.provider_tariffs import select_quote
-        quote = select_quote('test', [{'id': 'test', 'supported_parameters': ['response_format', 'structured_outputs']}], {
-            'id': 'test', 'endpoints': [{'status': 0, 'tag': 'fixture',
+        quote = select_quote(MODEL, [{'id': MODEL, 'supported_parameters': ['response_format', 'structured_outputs']}], {
+            'id': MODEL, 'endpoints': [{'status': 0, 'tag': 'fixture',
             'supported_parameters': ['response_format', 'structured_outputs', 'temperature', 'max_tokens'],
             'pricing': {'prompt': '0.00000009', 'completion': '0.00000018'}}]})
-        self.session.metadata_['model_tariffs'] = {'test': quote}
+        self.session.metadata_['model_tariffs'] = {MODEL: quote}
         await self.accounting.configure('engagement', 'owner', ModelLimits(tariffs=[{
-            'provider': 'openrouter', 'model': 'test', 'microusd_per_million': 180000, 'quote_id': quote['id']}]))
-        attempt = await self.accounting.reserve('owner', 'openrouter', 'test', 'x', '')
+            'provider': 'openrouter', 'model': MODEL, 'microusd_per_million': 180000, 'quote_id': quote['id']}]))
+        attempt = await self.accounting.reserve('owner', 'openrouter', MODEL, 'x', '')
         row = next(row for row in self.rows if row.id == attempt['id'])
         self.db.get = AsyncMock(return_value=row)
         self.db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one=lambda: self.session))
         await self.accounting.settle(attempt, {'success': True, 'tokens_used': 10})
         with self.assertRaises(HTTPException):
-            await self.accounting.reserve('owner', 'openrouter', 'test', 'x', '')
+            await self.accounting.reserve('owner', 'openrouter', MODEL, 'x', '')
 
     async def test_failed_hosted_call_with_unknown_usage_stops_and_schema_is_reserved(self):
         from tests.test_provider_tariffs import fixture_quote
@@ -169,42 +179,42 @@ class EngagementBudgets(OfflineCase):
             self.session.metadata_={}
             await self.configure(**limits)
             with self.assertRaises(HTTPException):
-                await self.accounting.reserve('owner','groq','test','x','')
+                await self.accounting.reserve('owner', 'openrouter', MODEL,'x','')
         self.session.metadata_={}
         await self.configure()
-        attempt=await self.accounting.reserve('owner','groq','test','x','')
+        attempt=await self.accounting.reserve('owner', 'openrouter', MODEL,'x','')
         row=next(row for row in self.rows if row.id==attempt['id'])
         self.db.get=AsyncMock(return_value=row)
         self.db.execute=AsyncMock(return_value=SimpleNamespace(scalar_one=lambda:self.session))
         await self.accounting.settle(attempt,{'success':True,'tokens_used':attempt['reserved_tokens']+1})
         with self.assertRaises(HTTPException):
-            await self.accounting.reserve('owner','groq','test','x','')
+            await self.accounting.reserve('owner', 'openrouter', MODEL,'x','')
 
-    async def test_storage_failure_prevents_physical_call_and_failover_counts(self):
-        manager=LLMPoolManager()
-        rows=[SimpleNamespace(id=str(i),provider='groq',encrypted_key=manager.encrypt_key('offline-provider-value'),is_active=True,
-            requests_used=0,requests_limit=10,cooldown_until=None,last_error='',label='test') for i in range(2)]
-        manager.load_user_keys('owner',rows)
-        calls=[]
-        async def physical(*args):
-            calls.append('physical')
-            return {'success':len(calls)==2,'content':'{}','tokens_used':10}
-        client=SimpleNamespace(query=AsyncMock(side_effect=physical))
-        async def reserve(*args):
-            calls.append('reserved')
-            return {'id':str(len(calls))}
-        # Use a separate sequence for two actual attempts; the first fails.
-        client.query.side_effect=[{'success':False,'error':'rate_limited'}, {'success':True,'content':'{}','tokens_used':10}]
-        with patch.object(manager,'_reserve_key',AsyncMock(return_value=True)),patch.dict('llm.pool_manager.PROVIDER_CLIENTS',{'groq':MagicMock(return_value=client)}),patch('llm.engagement_budget.model_accounting.reserve',AsyncMock(side_effect=reserve)) as reservations,patch('llm.engagement_budget.model_accounting.settle',AsyncMock()) as settlement:
-            result=await manager._query_for_task('owner','output_analysis','x')
-        self.assertTrue(result['success'])
-        self.assertEqual(client.query.await_count,2)
-        self.assertEqual(reservations.await_count,2)
-        self.assertEqual(settlement.await_count,2)
-        manager.load_user_keys('owner',rows);client.query.reset_mock()
-        with patch.object(manager,'_reserve_key',AsyncMock(return_value=True)),patch.dict('llm.pool_manager.PROVIDER_CLIENTS',{'groq':MagicMock(return_value=client)}),patch('llm.engagement_budget.model_accounting.reserve',AsyncMock(side_effect=RuntimeError('storage unavailable'))):
+    async def test_storage_failure_and_rate_limit_do_not_trigger_another_generation(self):
+        manager = LLMPoolManager()
+        rows = [SimpleNamespace(id=str(i), provider='openrouter',
+            encrypted_key=manager.encrypt_key('offline-provider-value'), is_active=True, requests_used=0,
+            requests_limit=10, cooldown_until=None, last_error='', label='test') for i in range(2)]
+        manager.load_user_keys('owner', rows)
+        client = SimpleNamespace(query=AsyncMock(return_value={'success': False, 'error': 'rate_limited'}))
+        with patch.object(manager, '_reserve_key', AsyncMock(return_value=True)), \
+             patch('llm.pool_manager.OpenRouterClient', return_value=client), \
+             patch('llm.engagement_budget.model_accounting.reserve',
+                   AsyncMock(return_value={'id': 'first-attempt'})) as reservations, \
+             patch('llm.engagement_budget.model_accounting.settle', AsyncMock()) as settlement:
+            result = await manager._query_for_task('owner', 'output_analysis', 'x')
+        self.assertEqual(result['error'], 'rate_limited')
+        client.query.assert_awaited_once()
+        reservations.assert_awaited_once()
+        settlement.assert_awaited_once()
+
+        manager.load_user_keys('owner', rows)
+        client.query.reset_mock()
+        with patch.object(manager, '_reserve_key', AsyncMock(return_value=True)), \
+             patch('llm.pool_manager.OpenRouterClient', return_value=client), \
+             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(side_effect=RuntimeError('storage unavailable'))):
             with self.assertRaises(RuntimeError):
-                await manager._query_for_task('owner','output_analysis','x')
+                await manager._query_for_task('owner', 'output_analysis', 'x')
         client.query.assert_not_awaited()
 
     async def test_provider_usage_preserves_unknown_and_rounds_reported_cost(self):
@@ -217,7 +227,7 @@ class EngagementBudgets(OfflineCase):
         from llm.engagement_budget import engagement_context, bound_model_context
         engagement_context.set(bound_model_context('engagement', 'owner', 'mission-run'))
         await self.configure()
-        attempt = await self.accounting.reserve('owner', 'groq', 'test', 'x', '')
+        attempt = await self.accounting.reserve('owner', 'openrouter', MODEL, 'x', '')
         self.assertEqual(attempt['run_id'], 'mission-run')
         row = next(row for row in self.rows if row.id == attempt['id'])
         self.db.get = AsyncMock(return_value=row)
@@ -249,8 +259,8 @@ class EngagementBudgets(OfflineCase):
         logical = {'id': 'fixture-logical-request', 'reserved_attempts': 0}
         token = model_request_context.set(logical)
         try:
-            first = await self.accounting.reserve('owner', 'groq', 'test', 'x', '')
-            second = await self.accounting.reserve('owner', 'groq', 'test', 'x', '')
+            first = await self.accounting.reserve('owner', 'openrouter', MODEL, 'x', '')
+            second = await self.accounting.reserve('owner', 'openrouter', MODEL, 'x', '')
             self.assertEqual([first['attempt_index'], second['attempt_index']], [1, 2])
             self.assertEqual(first['logical_request_id'], second['logical_request_id'])
             self.assertEqual(logical['reserved_attempts'], 2)
@@ -268,32 +278,67 @@ class EngagementBudgets(OfflineCase):
             return [{'collection':'tasks','entity_id':'task-one','sequence':1,'data':task}]
         with patch('memory.team_tasks.team_store._events',AsyncMock(side_effect=events)):
             with self.assertRaises(HTTPException) as error:
-                await self.accounting.reserve('owner','groq','test','x','')
+                await self.accounting.reserve('owner', 'openrouter', MODEL,'x','')
             self.assertEqual(error.exception.status_code,429)
             task['budget']['max_model_calls']=10
             task['state']='cancelled'
             with self.assertRaises(HTTPException) as error:
-                await self.accounting.reserve('owner','groq','test','x','')
+                await self.accounting.reserve('owner', 'openrouter', MODEL,'x','')
             self.assertEqual(error.exception.status_code,409)
         self.assertNotIn('model_usage',self.session.metadata_)
 
-    async def test_preflight_is_read_only_and_local_has_zero_cost_with_limits(self):
+    async def test_openrouter_preflight_is_read_only_and_enforces_quoted_limits(self):
+        await self.configure(max_calls=1)
         before = dict(self.session.metadata_)
-        self.assertTrue((await self.accounting.reserve('owner', 'local', 'offline', '', '', check_only=True))['ready'])
+        rows = list(self.rows)
+        self.db.commit.reset_mock()
+        self.assertTrue((await self.accounting.reserve('owner', 'openrouter', MODEL, '', '', check_only=True))['ready'])
         self.assertEqual(self.session.metadata_, before)
+        self.assertEqual(self.rows, rows)
+        self.db.commit.assert_not_awaited()
+        attempt = await self.accounting.reserve('owner', 'openrouter', MODEL, 'prompt', '')
+        self.assertGreater(attempt['reserved_cost_microusd'], 0)
+        self.assertEqual(self.session.metadata_['model_usage']['calls'], 1)
+        with self.assertRaises(HTTPException) as error:
+            await self.accounting.reserve('owner', 'openrouter', MODEL, '', '', check_only=True)
+        self.assertEqual(error.exception.detail['code'], 'model_budget_exhausted')
+
+    async def test_retired_pricing_is_readable_and_cannot_authorize_new_attempts(self):
+        tariff = {'provider': 'groq', 'model': 'retired/model', 'microusd_per_million': 1000000}
+        limits = ModelLimits(tariffs=[tariff])
+        self.session.metadata_ = {'model_limits': limits.model_dump()}
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])))
+        summary = await self.accounting.status('engagement', 'owner')
+        self.assertEqual(summary['configured_selection']['provider'], 'openrouter')
+        self.assertEqual(summary['limits']['tariffs'][0], {**tariff, 'quote_id': None})
+        with self.assertRaises(HTTPException) as error:
+            await self.accounting.configure('engagement', 'owner', limits)
+        self.assertEqual(error.exception.detail['code'], 'openrouter_required')
+        for provider in ('groq', 'gemini', 'local'):
+            with self.subTest(provider=provider), self.assertRaises(HTTPException) as error:
+                await self.accounting.reserve('owner', provider, 'retired/model', '', '')
+            self.assertEqual(error.exception.detail['code'], 'openrouter_required')
         self.assertEqual(self.rows, [])
         self.db.commit.assert_not_awaited()
-        attempt = await self.accounting.reserve('owner', 'local', 'offline', 'prompt', '')
-        self.assertEqual(attempt['reserved_cost_microusd'], 0)
-        self.assertEqual(self.session.metadata_['model_usage']['calls'], 1)
-        self.session.metadata_['model_limits'] = {'max_calls': 1}
-        with self.assertRaises(HTTPException):
-            await self.accounting.reserve('owner', 'local', 'offline', '', '', check_only=True)
 
     async def test_duplicate_tariffs_are_rejected_before_configuration(self):
         from pydantic import ValidationError
         tariff={'provider':'groq','model':'test','microusd_per_million':1000000}
         with self.assertRaises(ValidationError): ModelLimits(tariffs=[tariff,tariff])
+
+    async def test_stale_budget_approval_cannot_replace_the_current_limits(self):
+        self.db.execute = AsyncMock(return_value=SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])))
+        initial = (await self.accounting.status('engagement', 'owner'))['revision']
+        other = (await self.accounting.status('other-engagement', 'owner'))['revision']
+        self.assertNotEqual(other, initial)
+        await self.accounting.configure('engagement', 'owner', ModelLimits(max_calls=4), expected_revision=initial)
+        approved = await self.accounting.status('engagement', 'owner')
+        self.assertNotEqual(approved['revision'], initial)
+        with self.assertRaises(HTTPException) as conflict:
+            await self.accounting.configure('engagement', 'owner', ModelLimits(max_calls=9), expected_revision=initial)
+        self.assertEqual(conflict.exception.detail['code'], 'model_budget_stale')
+        self.assertEqual((await self.accounting.status('engagement', 'owner'))['limits']['max_calls'], 4)
+        self.assertEqual(len(self.rows), 1)
 
 
 class UnknownUsageReconciliation(EngagementBudgets):

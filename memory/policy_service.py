@@ -27,6 +27,8 @@ REASONS: dict[str, tuple[str, str, str]] = {
     'worker_execution_fenced': ('engagement', 'Worker execution is fenced after an unresolved job.',
                                 'Reconcile the fenced worker jobs in Operations before running anything else.'),
     'missing_scope': ('engagement', 'No authorized asset is declared.', 'Declare targets in the authorization profile.'),
+    'review_only': ('engagement', 'This mission is limited to retained information.',
+                    'Use the saved evidence and reasoning panels for this mission.'),
     'profile_rate_limited': ('profile', 'The hourly operation limit of the profile is reached.',
                              'Wait for the hourly window to free capacity, or raise the limit within the intensity ceiling.'),
     'program_policy': ('program', 'Typed multi-request tools are unavailable under a program policy.',
@@ -94,6 +96,8 @@ def engagement_blockers(scope: dict[str, Any], metadata: dict[str, Any], state: 
     blockers = []
     if state != 'active':
         blockers.append('engagement_inactive')
+    if scope.get('review_only'):
+        blockers.append('review_only')
     if isinstance(metadata, dict) and metadata.get('worker_blocked'):
         blockers.append('worker_execution_fenced')
     if 'program_policy' in scope:
@@ -121,7 +125,7 @@ def _catalog() -> list[dict[str, Any]]:
 
 def capability_decisions(scope: dict[str, Any], blockers: Iterable[str], readiness: dict[str, Any] | None,
                          *, rate_limited: bool = False, now: datetime | None = None) -> list[dict[str, Any]]:
-    from memory.engagement_profiles import ProfileDenied, check_capability, requires_approval, stored_profile
+    from memory.engagement_profiles import ProfileDenied, check_capability
     now = now or datetime.now(timezone.utc)
     blockers = list(blockers)
     owner_blocked = scope.get('blocked_typed_capabilities') if isinstance(scope.get('blocked_typed_capabilities'), list) else []
@@ -129,7 +133,6 @@ def capability_decisions(scope: dict[str, Any], blockers: Iterable[str], readine
     worker = (readiness or {}).get('worker_status', 'not_configured')
     worker_tools = set((readiness or {}).get('worker_tools') or [])
     authenticated_http = bool((readiness or {}).get('worker_authenticated_http'))
-    profile = stored_profile(scope)
     decisions = []
     for entry in _catalog():
         capability = entry['capability']
@@ -158,16 +161,13 @@ def capability_decisions(scope: dict[str, Any], blockers: Iterable[str], readine
                 runtime += [code for code in (state or {}).get('reasons', ['worker_capability_unavailable'])
                             if code not in {'blocked_by_owner', 'not_permitted_by_profile'}]
                 runtime = runtime or ['worker_capability_unavailable']
-        approval = requires_approval(profile, entry['risk'])
         if denied:
             decision, codes = 'denied', list(dict.fromkeys(denied))
         elif runtime:
             decision, codes = 'unavailable', list(dict.fromkeys(runtime))
-        elif approval:
-            decision, codes = 'approval_required', ['approval_required']
         else:
-            decision, codes = 'allowed', []
-        decisions.append({**entry, 'decision': decision, 'requires_approval': approval,
+            decision, codes = 'approval_required', ['approval_required']
+        decisions.append({**entry, 'decision': decision, 'requires_approval': True,
                           'reasons': [reason(code) for code in codes]})
     return decisions
 
@@ -202,8 +202,6 @@ def profile_fields(scope: dict[str, Any], metadata: dict[str, Any], accounting: 
         except ValueError:
             expires_in = None
     level = INTENSITY.get(profile.get('intensity')) if profile else None
-    approval = profile.get('approval') if profile else None
-    from memory.engagement_profiles import requires_approval
     limits = (accounting or {}).get('limits') or {}
     usage = (accounting or {}).get('usage') or {}
     sharing = profile.get('model_sharing') if profile else None
@@ -218,7 +216,7 @@ def profile_fields(scope: dict[str, Any], metadata: dict[str, Any], accounting: 
                          'blocked_by_owner': [item for item in scope.get('blocked_typed_capabilities') or [] if isinstance(item, str)]},
         'intensity': ({'level': profile['intensity'], 'label': level['label'], 'summary': level['summary'],
                        'max_class': level['max_class']} if profile and level else None),
-        'approvals': {'level': approval, 'by_risk': {risk: requires_approval(profile, risk) for risk in ('green', 'orange', 'red')}},
+        'approvals': {'level': 'all', 'by_risk': dict.fromkeys(('green', 'orange', 'red'), True)},
         'limits': {'max_operations_per_hour': (profile.get('limits') or {}).get('max_operations_per_hour') if profile else None,
                    'max_timeout_seconds': (profile.get('limits') or {}).get('max_timeout_seconds') if profile else None,
                    'operations_last_hour': dispatch_count},

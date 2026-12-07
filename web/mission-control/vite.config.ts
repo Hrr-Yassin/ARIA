@@ -1,5 +1,9 @@
 import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
 import { defineConfig } from 'vite'
+
+const hasCoreEntry = existsSync(new URL('./core.html', import.meta.url)) &&
+  existsSync(new URL('./src/core.ts', import.meta.url))
 
 export default defineConfig(({ mode }) => ({
   base: mode === 'bench' ? '/static/mission-bench/' : '/static/mission/',
@@ -8,7 +12,10 @@ export default defineConfig(({ mode }) => ({
     emptyOutDir: true,
     target: 'es2022',
     chunkSizeWarningLimit: 600,
-    rollupOptions: mode === 'bench' ? { input: fileURLToPath(new URL('./bench.html', import.meta.url)) } : undefined
+    rollupOptions: {
+      input: (mode === 'bench' ? ['bench.html'] : hasCoreEntry ? ['index.html', 'core.html'] : ['index.html'])
+        .map(entry => fileURLToPath(new URL(entry, import.meta.url)))
+    }
   },
   server: {
     host: '127.0.0.1',

@@ -2,6 +2,8 @@
 from sqlalchemy import select
 from memory.database_models import User, PentestSession, SessionStatus, async_session
 
+DEFENSIVE_ASSISTANCE = 'defensive_assistance'
+
 
 async def owned_session_ids(user_id: str) -> set[str]:
     if not user_id:

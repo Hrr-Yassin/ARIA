@@ -12,6 +12,7 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import select, func
 from config.settings import settings
+from memory.access_scope import DEFENSIVE_ASSISTANCE
 from memory.database_models import async_session, PentestSession, WebAction, ChatLog, User
 from memory.execution_authorization import digest
 from memory.burp_community import inspect_pair, original, get_evidence
@@ -106,6 +107,8 @@ class WebActions:
         data = await get_evidence(session_id,evidence_id)
         async with async_session() as db:
             session = await self._session(db,session_id,user_id)
+            if getattr(session, 'context_type', None) == DEFENSIVE_ASSISTANCE:
+                raise HTTPException(403, 'This mission is limited to retained information')
             spec = replay_spec(data,session.scope or {},mutation)
             row = WebAction(id=str(uuid.uuid4()),session_id=session_id,requester_id=user_id,
                 evidence_id=evidence_id,state='pending',request_digest=spec['request_digest'],scope_digest=scope_binding(session),
@@ -152,6 +155,8 @@ class WebActions:
         async with async_session() as db:
             session,row=await self._load(db,session_id,user_id,action_id)
             if row.state in ADMITTED or row.state in TERMINAL: return public(row)
+            if getattr(session, 'context_type', None) == DEFENSIVE_ASSISTANCE:
+                raise HTTPException(403, 'This mission is limited to retained information')
             if row.state!='approved' or row.expires_at<=datetime.utcnow(): raise HTTPException(403,'Explicit unexpired request-bound approval required')
             caps=await self.connector('GET','/capabilities')
             if caps.get('edition')!='COMMUNITY' or caps.get('active_replay') is not True:

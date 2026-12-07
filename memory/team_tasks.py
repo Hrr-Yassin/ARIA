@@ -8,7 +8,8 @@ from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from agents.result_contract import AgentResult, normalize_unverified_result, valid_prior_claim_indices
 from memory.database_models import ChatLog, DecisionLog, PentestSession, PentestPhase, async_session
@@ -145,7 +146,7 @@ def materialize(events: list[dict]) -> dict:
     state = {'tasks': {}, 'evidence': {}, 'knowledge': {}, 'coverage': {}, 'verification_findings': {}, 'report_drafts': {}, 'report_signoffs': {},
              'report_outcomes': {}, 'report_retests': {}, 'report_correspondence': {},
              'research_hypotheses': {}, 'research_models': {}, 'investigation_reasoning': {}, 'orchestration_plans': {},
-             'evidence_conflicts': {}, 'cursor': 0}
+             'evidence_conflicts': {}, 'mission_cognition': {}, 'cursor': 0}
     for event in events:
         state[event['collection']][event['entity_id']] = event['data']
         state['cursor'] = max(state['cursor'], event['sequence'])
@@ -227,6 +228,37 @@ def completion_readiness(task: dict, state: dict) -> dict:
             'ready': task.get('state') == 'awaiting_review' and bool(task.get('result')) and all(item['ready'] for item in questions),
             'questions': questions,
             'limitation': 'Coverage is a human assertion and does not verify a finding.'}
+
+
+def evidence_id(sid: str, source_kind: str, source_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-evidence:{sid}:{source_kind}:{source_id}'))
+
+
+def _chat_evidence_fields(sid: str, source_id: str, row: ChatLog) -> dict:
+    data = row.data or {}
+    if not isinstance(data, dict):
+        raise HTTPException(409, 'Saved evidence metadata is unavailable')
+    content = row.content or ''
+    provenance = data.get('source', 'manual_unverified')
+    is_har = row.msg_type == HAR_CAPTURE_TYPE or provenance == HAR_SOURCE
+    if is_har:
+        retained = data.get('summary')
+        if (row.msg_type != HAR_CAPTURE_TYPE or provenance != HAR_SOURCE or not isinstance(retained, dict)
+                or verified_har_inspection(sid, source_id, retained, data.get('sealed_inspection')) is None
+                or content != har_metadata_content(source_id, retained)):
+            raise HTTPException(409, {'code': 'har_integrity_invalid',
+                                     'message': 'Saved HAR capture failed integrity validation'})
+    hashes = {'content_sha256': hashlib.sha256(content.encode()).hexdigest()}
+    if row.msg_type == 'burp_evidence':
+        hashes['capture_sha256'] = data['digest']
+    return {'job_id': None if is_har else data.get('job_id'), 'hashes': hashes,
+            'source_timestamp': row.created_at.isoformat(), 'summary': public(content[:2000]), 'provenance': provenance}
+
+
+def _evidence_entry(sid: str, owner: str, source_kind: str, source_id: str, fields: dict) -> dict:
+    return {'id': evidence_id(sid, source_kind, source_id), 'owner_id': owner, 'session_id': sid,
+            'source_kind': source_kind, 'source_id': source_id,
+            'cataloged_at': datetime.now(timezone.utc).isoformat(), 'trust': 'untrusted_observation', **fields}
 
 
 class TeamStore:
@@ -350,19 +382,35 @@ class TeamStore:
                 return {**previous, 'duplicate': True}
             state = materialize(events)
             collection, entity_id, data = await build(db, session, state)
-            event = {'id': event_id, 'sequence': state['cursor'] + 1, 'collection': collection,
-                     'entity_id': entity_id, 'data': public(data), 'fingerprint': fingerprint,
-                     'timestamp': datetime.now(timezone.utc).isoformat(), 'actor': owner}
-            db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner,
-                               decision_type='team_event', metadata_=event))
+            event = self._append_event(db, sid, owner, event_id, state['cursor'] + 1,
+                                       collection, entity_id, data, fingerprint)
             if enqueue_review_challenge:
                 self._append_review_challenge(db, sid, owner, state, event)
+            research_changes = [event] if collection in {'research_hypotheses', 'research_models'} else []
             if collection == 'knowledge' and data.get('contradicts') and data.get('evidence_references'):
-                self._append_evidence_reevaluation(db, sid, owner, state, event)
+                research_changes = self._append_evidence_reevaluation(db, sid, owner, state, event)
+            if research_changes:
+                from memory.mission_cognition import mission_cognition
+
+                await mission_cognition.note_research_changed_locked(db, session, event, research_changes)
+            if (collection == 'evidence' and entity_id not in state['evidence']
+                    and (getattr(session, 'metadata_', None) or {}).get('opening_message_digest')):
+                from memory.mission_cognition import mission_cognition
+
+                await mission_cognition.note_catalogued_evidence_locked(db, sid, owner, event)
             if after is not None:
                 await after(db, state, event)
             await db.commit()  # These immutable events also form the durable UI outbox.
             return {**event, 'duplicate': False}
+
+    @staticmethod
+    def _append_event(db: AsyncSession, sid: str, owner: str, event_id: str, sequence: int,
+                      collection: str, entity_id: str, data: dict, fingerprint: str) -> dict:
+        event = {'id': event_id, 'sequence': sequence, 'collection': collection, 'entity_id': entity_id,
+                 'data': public(data), 'fingerprint': fingerprint,
+                 'timestamp': datetime.now(timezone.utc).isoformat(), 'actor': owner}
+        db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner, decision_type='team_event', metadata_=event))
+        return event
 
     def _append_review_challenge(self, db, sid: str, owner: str, state: dict, result_event: dict) -> None:
         """Keep a cited result and its queued follow-up in the same transaction."""
@@ -381,13 +429,14 @@ class TeamStore:
                  'fingerprint': digest({'create': task_data})}
         db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner, decision_type='team_event', metadata_=event))
 
-    def _append_evidence_reevaluation(self, db, sid: str, owner: str, state: dict, event: dict) -> None:
+    def _append_evidence_reevaluation(self, db, sid: str, owner: str, state: dict, event: dict) -> list[dict]:
         """Record explicit evidence conflicts and queue only saved-evidence review."""
         from memory.research import contradicted_hypotheses, evidence_snapshot
 
         sequence = event['sequence']
+        research_changes = []
 
-        def append(collection: str, entity_id: str, request_id: str, data: dict) -> None:
+        def append(collection: str, entity_id: str, request_id: str, data: dict) -> dict:
             nonlocal sequence
             sequence += 1
             event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-team:{sid}:{request_id}'))
@@ -395,6 +444,7 @@ class TeamStore:
                         'entity_id': entity_id, 'data': public(data), 'fingerprint': digest(data)}
             db.add(DecisionLog(id=event_id, session_id=sid, user_id=owner,
                                decision_type='team_event', metadata_=revision))
+            return revision
 
         remaining = MAX_ENGAGEMENT_TASKS - len(state['tasks'])
         for hypothesis, conflict_key, refs in contradicted_hypotheses(state, event['data']):
@@ -405,11 +455,12 @@ class TeamStore:
                        'evidence_references': refs, 'evidence_snapshot': evidence_snapshot(state, refs),
                        'knowledge_id': event['entity_id'],
                        'review_task_id': task_id, 'conflict_key': conflict_key}
-            append('research_hypotheses', hypothesis['id'], f'aria-evidence-conflict:{conflict_key}', {
+            revision = append('research_hypotheses', hypothesis['id'], f'aria-evidence-conflict:{conflict_key}', {
                 **hypothesis, 'state': 'INCONCLUSIVE', 'revision': hypothesis['revision'] + 1,
                 'finding_id': None, 'independent_verification': None,
                 'history': [*hypothesis['history'], history],
             })
+            research_changes.append(revision)
             if task_id:
                 spec = TaskSpec(owner_role='correlation', internal_review='analyze', require_all_evidence=True,
                     evidence_inputs=refs, objective='Compare the cited saved observations and explain the disagreement.',
@@ -417,6 +468,7 @@ class TeamStore:
                     completion_criteria=['Cite both sides and identify what remains uncertain'])
                 append('tasks', task_id, task_request, _queued_task(sid, owner, task_id, _task_fields(spec)))
                 remaining -= 1
+        return research_changes
 
     def _references(self, state: dict, references: list[str], collection='evidence') -> None:
         if any(ref not in state[collection] for ref in references):
@@ -678,24 +730,7 @@ class TeamStore:
                     ChatLog.id == body.source_id, ChatLog.role == 'tool_output'))).scalar_one_or_none()
                 if not row:
                     raise HTTPException(404, 'Owned evidence not found')
-                data = row.data or {}
-                if not isinstance(data, dict):
-                    raise HTTPException(409, 'Saved evidence metadata is unavailable')
-                content = row.content or ''
-                provenance = data.get('source', 'manual_unverified')
-                is_har = row.msg_type == HAR_CAPTURE_TYPE or provenance == HAR_SOURCE
-                if is_har:
-                    retained = data.get('summary')
-                    if (row.msg_type != HAR_CAPTURE_TYPE or provenance != HAR_SOURCE or not isinstance(retained, dict)
-                            or verified_har_inspection(sid, body.source_id, retained, data.get('sealed_inspection')) is None
-                            or content != har_metadata_content(body.source_id, retained)):
-                        raise HTTPException(409, {'code': 'har_integrity_invalid',
-                                                  'message': 'Saved HAR capture failed integrity validation'})
-                hashes = {'content_sha256': hashlib.sha256(content.encode()).hexdigest()}
-                if row.msg_type == 'burp_evidence':
-                    hashes['capture_sha256'] = data['digest']
-                source_time, summary = row.created_at.isoformat(), public(content[:2000])
-                job_id = None if is_har else data.get('job_id')
+                fields = _chat_evidence_fields(sid, body.source_id, row)
             else:
                 from memory.worker_jobs import (
                     SQLJobStore, TERMINAL, attested_declared_version, catalogable_receipt_hashes,
@@ -730,22 +765,20 @@ class TeamStore:
                     summary += '; output truncated.' if review['truncated'] else '.'
                 else:
                     summary += '. Receipt metadata only.'
-                job_id, provenance = body.source_id, 'worker_receipt'
-            eid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-evidence:{sid}:{body.source_kind}:{body.source_id}'))
+                fields = {'job_id': body.source_id, 'source_timestamp': source_time,
+                          'hashes': hashes, 'summary': summary, 'provenance': 'worker_receipt'}
+            entry = _evidence_entry(sid, owner, body.source_kind, body.source_id, fields)
+            eid = entry['id']
             existing = state['evidence'].get(eid)
-            entry = {'id': eid, 'owner_id': owner, 'session_id': sid, 'source_kind': body.source_kind,
-                'source_id': body.source_id, 'job_id': job_id, 'source_timestamp': source_time,
-                'cataloged_at': datetime.now(timezone.utc).isoformat(), 'hashes': hashes,
-                'summary': summary, 'provenance': provenance, 'trust': 'untrusted_observation'}
             if existing:
-                if existing['hashes'] != hashes:
+                if existing['hashes'] != entry['hashes']:
                     raise HTTPException(409, 'Source changed after cataloging')
                 entry = existing
             elif body.source_kind == 'chat' and row.msg_type == 'burp_evidence' and body.observed_at is not None:
                 from memory.evidence_conflicts import burp_context
                 if body.observed_at.utcoffset() is None or body.observed_at > datetime.now(timezone.utc):
                     raise HTTPException(422, 'Observation time must include a timezone and be in the past')
-                context = burp_context(data, body.observed_at, session.scope or {}, eid)
+                context = burp_context(row.data or {}, body.observed_at, session.scope or {}, eid)
             return 'evidence', eid, entry
         async def after(db, state, event):
             if context is not None:
@@ -754,8 +787,23 @@ class TeamStore:
         operation = body.model_dump(mode='json', exclude_none=True)
         return await self.mutate(sid, owner, str(body.request_id), operation, build, after=after)
 
+    async def record_har_evidence_locked(self, db: AsyncSession, sid: str, owner: str, capture_id: str) -> dict:
+        """Catalog a new capture within a review mutation holding the owned mission lock."""
+        row = await db.scalar(select(ChatLog).where(ChatLog.id == capture_id, ChatLog.session_id == sid,
+                                                   ChatLog.role == 'tool_output', ChatLog.msg_type == HAR_CAPTURE_TYPE))
+        if row is None:
+            raise HTTPException(404, 'Saved HTTP archive capture not found in this mission')
+        entry = _evidence_entry(sid, owner, 'chat', capture_id, _chat_evidence_fields(sid, capture_id, row))
+        event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-team:{sid}:har-integrity:{capture_id}'))
+        sequence = await db.scalar(select(func.max(DecisionLog.metadata_['sequence'].as_integer()))
+                                   .where(DecisionLog.session_id == sid, DecisionLog.decision_type == 'team_event'))
+        event = self._append_event(db, sid, owner, event_id, (sequence or 0) + 1,
+                                   'evidence', entry['id'], entry, digest(entry))
+        return event['data']
+
     async def _record_candidate_conflict(self, db, sid, owner, state, event, context):
         from memory.evidence_conflicts import LOOKBACK, compare, retained_capture
+        from memory.mission_cognition import mission_cognition
 
         bucket_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'aria-conflict-index:{sid}:' + digest({
             key: context[key] for key in ('scope', 'endpoint_key', 'method')})))
@@ -808,17 +856,22 @@ class TeamStore:
                             'fingerprint': digest(data)}
                 db.add(DecisionLog(id=entity_id, session_id=sid, user_id=owner,
                                    decision_type='team_event', metadata_=revision))
+            await mission_cognition.note_evidence_conflict_locked(db, sid, owner, record)
             break
 
     async def dispose_conflict(self, sid: str, owner: str, candidate_id: str, body: ConflictDisposition) -> dict:
+        from memory.mission_cognition import mission_cognition
+
         async def build(db, session, state):
             item = state['evidence_conflicts'].get(candidate_id)
             if not item:
                 raise HTTPException(404, 'Evidence conflict candidate not found')
             if item['revision'] != body.expected_revision:
                 raise HTTPException(409, 'Evidence conflict candidate revision changed')
-            return 'evidence_conflicts', candidate_id, {**item, 'revision': item['revision'] + 1,
+            updated = {**item, 'revision': item['revision'] + 1,
                 'disposition': body.disposition, 'disposition_reason': body.reason}
+            await mission_cognition.note_evidence_conflict_locked(db, sid, owner, updated)
+            return 'evidence_conflicts', candidate_id, updated
         return await self.mutate(sid, owner, str(body.request_id),
                                  {'candidate': candidate_id, **body.model_dump(mode='json')}, build)
 

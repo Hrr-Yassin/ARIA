@@ -518,6 +518,8 @@ class WorkerJobs:
             context = await authorization_check()
         else:
             context = await self._authorize(user_id, session_id)
+        if (context or {}).get('scope', {}).get('review_only'):
+            raise HTTPException(403, 'This mission is limited to retained information')
         job = {'job_id': job_id, 'user_id': user_id, 'session_id': session_id, 'state': 'prepared',
                'created_at': time.time(), 'deadline': time.time() + timeout,
                'endpoint': settings.KALI_AGENT_URL, 'protocol': settings.KALI_WORKER_PROTOCOL,

@@ -1,4 +1,9 @@
-const landing = window.location.search === '?next=mission' ? '/dashboard' : '/';
+const loginParams = new URLSearchParams(window.location.search);
+const next = loginParams.get('next');
+const missionId = loginParams.get('sid');
+const workspace = missionId && /^[A-Za-z0-9._:-]{1,100}$/.test(missionId)
+  ? '/mission-workspace?sid=' + encodeURIComponent(missionId) : '/mission-workspace';
+const landing = next === 'mission' ? '/dashboard' : next === 'chat' ? '/' : workspace;
 
 async function doLogin(){
   const btn=document.getElementById('login-btn');

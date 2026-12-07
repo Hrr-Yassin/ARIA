@@ -204,7 +204,7 @@ class BaseAgent(ABC):
         """
         v10 task-routed LLM query.
 
-        task_type values (see llm.pool_manager.TASK_MODEL_MAP):
+        task_type values (see llm.pool_manager.TASK_TIERS):
             - "intent_classification"   (no-LLM, handled by caller)
             - "output_analysis"         (small, fast)
             - "next_step_suggestion"    (small, fast)

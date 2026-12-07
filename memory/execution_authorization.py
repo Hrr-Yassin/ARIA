@@ -14,13 +14,17 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from config.settings import settings
+from memory.access_scope import DEFENSIVE_ASSISTANCE
 from memory.database_models import DecisionLog, PentestSession, User, async_session
 from memory.knowledge_store import scope_identity_digest
 from orchestrator.execution_policy import PolicyError, validate_command
 from memory.worker_jobs import worker_jobs
 from security.credentials import auth_revision
 from security_tools.restrictions import CapabilityBlocked, check_capability
-from memory.engagement_profiles import ProfileDenied, check_operation, requires_approval, stored_profile
+from memory.engagement_profiles import ProfileDenied, check_operation, stored_profile
+
+
+APPROVAL_POLICY_VERSION = 'aria.command-approval.v2'
 
 
 async def recent_dispatch_count(session_id: str, window_seconds: int = 3600) -> int:
@@ -61,6 +65,7 @@ class Proposal:
     revision: int = 0
     decision: str = ""
     turn_id: str = ""
+    policy_version: str = ''
 
 
 def digest(value):
@@ -118,6 +123,10 @@ async def authoritative_context(user_id, session_id, *, allow_inactive_session=F
         if not allow_inactive_session and session.status.value != 'active':
             raise HTTPException(403, 'Engagement is not active')
         scope = dict(session.scope or {})
+        if getattr(session, 'context_type', None) == DEFENSIVE_ASSISTANCE:
+            scope['review_only'] = True
+            if not allow_inactive_session:
+                raise HTTPException(403, 'This mission is limited to retained information')
         if session.attack_mode == 'bug_bounty':
             scope['mode'] = 'bug_bounty'
         metadata = getattr(session, 'metadata_', None)
@@ -189,11 +198,9 @@ class ExecutionAuthorization:
     async def _propose(self, user_id, session_id, command, tool='', require_approval=False, turn_id=''):
         context = await self._context(user_id, session_id)
         validated = self._validate(command, context, tool)
-        profile = stored_profile(context['scope'])
-        pending = require_approval or requires_approval(profile, validated.risk)
         proposal = Proposal(str(uuid.uuid4()), session_id, user_id, validated.command,
                             validated.tool, validated.risk, digest(context), time.time() + 600,
-                            'pending' if pending else 'authorized', turn_id=turn_id)
+                            'pending', turn_id=turn_id, policy_version=APPROVAL_POLICY_VERSION)
         await self._stored(self.store.add, proposal)
         return proposal
 
@@ -201,6 +208,7 @@ class ExecutionAuthorization:
         context = await self._context(user_id, session_id)
         proposal = await self._stored(self.store.get, action_id)
         if (not proposal or proposal.session_id != session_id or proposal.expires_at <= time.time()
+                or proposal.policy_version != APPROVAL_POLICY_VERSION
                 or (requester and proposal.requester_id != user_id)):
             raise HTTPException(403, 'Authorization is absent, expired or no longer valid')
         if proposal.scope_hash != digest(context):
@@ -234,11 +242,8 @@ class ExecutionAuthorization:
 
     async def _execute(self, user_id, session_id, command, tool='', action_id='', timeout=120, executor=None, expected_revision=None, expected_worker_epoch=None):
         if not action_id:
-            # Legacy callers may request passive/scanning commands, but red-risk
-            # requests cannot create their own approval. Every dispatch is durable.
-            # The outer execute() already audits denials; avoid recording them twice.
-            proposal = await self._propose(user_id, session_id, command, tool)
-            action_id = proposal.id
+            self._validate(command, await self._context(user_id, session_id), tool)
+            raise HTTPException(403, 'Explicit command-bound approval is required')
         proposal, context = await self._load(action_id, user_id, session_id, requester=True)
         if expected_revision is not None and context.get("auth_revision", 0) != expected_revision:
             raise HTTPException(403, "Run credentials were revoked")
@@ -247,13 +252,10 @@ class ExecutionAuthorization:
         validated = self._validate(command, context, tool)
         if proposal.command != validated.command or proposal.tool != validated.tool:
             raise HTTPException(403, 'Authorization does not match this command')
-        if proposal.status not in {'approved', 'authorized'} or (validated.risk == 'red' and proposal.status != 'approved'):
+        if proposal.status != 'approved' or not proposal.approver_id:
             raise HTTPException(403, 'Explicit command-bound approval is required')
         profile = stored_profile(context['scope'])
         if profile is not None:
-            if requires_approval(profile, validated.risk) and proposal.status != 'approved':
-                raise HTTPException(403, {'code': 'profile_approval_required',
-                                          'message': f'The {profile["kind"]} profile requires explicit human approval'})
             if await self.rate_counter(session_id) >= profile['limits']['max_operations_per_hour']:
                 raise HTTPException(429, {'code': 'profile_rate_limited',
                                           'message': 'The profile hourly operation limit is reached'})
@@ -299,7 +301,7 @@ class ExecutionAuthorization:
         async def check():
             proposal, context = await self._load(job_id, user_id, session_id, requester=True)
             validated = self._validate(command, context)
-            if proposal.status != 'consumed' or proposal.command != validated.command:
+            if proposal.status != 'consumed' or not proposal.approver_id or proposal.command != validated.command:
                 raise HTTPException(403, 'Dispatch authorization changed')
             if validated.tool == 'aria-http':
                 from memory.application_map import application_map

@@ -1,16 +1,15 @@
 """Effective policy explanations agree with enforcement; adapter lifecycle states are evidence based."""
-import re
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from memory.engagement_profiles import ProfileDenied, apply_profile, check_capability, PrivateLabProfile, preset
 from memory.policy_service import DECISIONS, REASONS, SOURCES, capability_decisions, evaluate
 from security_tools.adapters import ADAPTERS, contract_digest
-from security_tools.intelligence import (EXECUTION, INSTALLATION, LARGE_ADAPTERS, LIFECYCLE, RESOURCE_ENVELOPES,
+from security_tools.intelligence import (EXECUTION, INSTALLATION, LIFECYCLE,
                                          VALIDATION_BASELINE, readiness)
 from tests.support import OfflineCase
+from worker.runtime import adapter_envelope
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 
@@ -60,7 +59,7 @@ class EffectivePolicy(OfflineCase):
                        profile=scope['engagement_profile'])
         view = evaluate(scope, {}, 'active', readiness=ready, accounting=accounting(), dispatch_count=0, now=NOW)
         ops = decisions(view)
-        self.assertEqual(ops['nmap.tcp.connect.v1']['decision'], 'allowed')          # orange, Lab approves red only
+        self.assertEqual(ops['nmap.tcp.connect.v1']['decision'], 'approval_required')
         self.assertEqual(ops['nuclei.http.observe.v1']['decision'], 'approval_required')   # red risk
         self.assertEqual(ops['sqlmap.http.boolean.v1']['decision'], 'denied')         # exploit class above standard
         # The standard Lab preset omits exploit-class tools, so the permission rule denies before intensity.
@@ -112,11 +111,11 @@ class EffectivePolicy(OfflineCase):
     def test_legacy_tools_need_the_worker_to_advertise_them(self):
         ready = {**report('nmap.tcp.connect.v1'), 'worker_tools': ['curl', 'nmap', 'nmap'], 'worker_authenticated_http': False}
         ops = decisions(evaluate(lab_scope(), {}, 'active', readiness=ready, now=NOW))
-        self.assertEqual(ops['curl']['decision'], 'allowed')
+        self.assertEqual(ops['curl']['decision'], 'approval_required')
         self.assertEqual([r['code'] for r in ops['searchsploit']['reasons']], ['worker_capability_unavailable'])
         self.assertEqual(ops['aria-http']['decision'], 'unavailable')
         ready['worker_authenticated_http'] = True
-        self.assertEqual(decisions(evaluate(lab_scope(), {}, 'active', readiness=ready, now=NOW))['aria-http']['decision'], 'allowed')
+        self.assertEqual(decisions(evaluate(lab_scope(), {}, 'active', readiness=ready, now=NOW))['aria-http']['decision'], 'approval_required')
 
     def test_runtime_unavailability_is_separate_from_policy(self):
         for status, code in (('not_configured', 'worker_not_configured'), ('unreachable', 'worker_unreachable')):
@@ -146,7 +145,7 @@ class EffectivePolicy(OfflineCase):
             self.assertIn(key, profile)
         self.assertEqual(profile['state'], 'profiled')
         self.assertEqual(profile['boundaries']['targets'], ['192.168.77.20'])
-        self.assertEqual(profile['approvals']['by_risk'], {'green': False, 'orange': False, 'red': True})
+        self.assertEqual(profile['approvals']['by_risk'], {'green': True, 'orange': True, 'red': True})
         self.assertEqual(profile['limits']['operations_last_hour'], 2)
         self.assertEqual(profile['data_sharing']['effective'], 'redacted_metadata')
         self.assertEqual((profile['budget']['source'], profile['budget']['max_cost_microusd']), ('profile_default', 1_000_000))
@@ -242,13 +241,11 @@ class AdapterLifecycle(OfflineCase):
             self.assertEqual(descriptor['timeout_seconds'], adapter.timeout)
             self.assertEqual(descriptor['input_schema'], adapter.input_model.__name__)
             self.assertTrue(set(descriptor['required_fields']) <= set(descriptor['input_fields']))
-        runtime = (Path(__file__).resolve().parents[1] / 'worker' / 'runtime.py').read_text()
-        large = re.search(r"get\('adapter_name'\) in \{([^}]*)\}", runtime).group(1)
-        self.assertEqual({item.strip().strip("'") for item in large.split(',')}, set(LARGE_ADAPTERS))
-        for envelope, flag in (('large', "'--memory=1024m' if large"), ('standard', "else '--memory=256m'")):
-            self.assertIn(flag, runtime)
-        self.assertIn("'--pids-limit=128' if large else '--pids-limit=64'", runtime)
-        self.assertEqual(RESOURCE_ENVELOPES['large']['memory_mib'], 1024)
+            with self.subTest(adapter=name):
+                envelope = adapter_envelope({'adapter_name': name})
+                self.assertEqual(descriptor['resources'], {
+                    'memory_mib': envelope['memory_mib'], 'pids': envelope['pids'], 'cpus': 1,
+                })
 
 
 class AdmissionContract(OfflineCase):

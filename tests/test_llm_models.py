@@ -10,21 +10,21 @@ from tests.support import OfflineCase
 
 
 class ModelTests(OfflineCase):
-    async def test_gemini_task_routing_honors_configured_model(self):
+    async def test_openrouter_task_routing_honors_configured_model(self):
         manager = LLMPoolManager()
-        row = SimpleNamespace(id='test-key', provider='gemini',
+        row = SimpleNamespace(id='test-key', provider='openrouter',
             encrypted_key=manager.encrypt_key('test-only-provider-value'), is_active=True,
             requests_used=0, requests_limit=10, cooldown_until=None, last_error='', label='test')
         manager.load_user_keys('alice', [row])
         client = SimpleNamespace(query=AsyncMock(return_value={'success': True, 'content': 'OK'}))
         factory = MagicMock(return_value=client)
-        with patch('llm.pool_manager.settings.GEMINI_MODEL', 'configured-test-model'), \
+        with patch('llm.pool_manager.settings.OPENROUTER_MODEL', 'fixture/configured-test-model'), \
              patch.object(manager, '_reserve_key', AsyncMock(return_value=True)), \
-             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch.dict('llm.pool_manager.PROVIDER_CLIENTS', {'gemini': factory}):
+             patch('llm.engagement_budget.model_accounting.reserve', AsyncMock(return_value={'id':'test-attempt'})), patch('llm.engagement_budget.model_accounting.settle', AsyncMock()), patch('llm.pool_manager.OpenRouterClient', factory):
             result = await manager._query_for_task('alice', 'chat_reply', 'test')
         self.assertTrue(result['success'])
-        self.assertEqual(result['model'], 'configured-test-model')
-        self.assertEqual(factory.call_args.kwargs['model'], 'configured-test-model')
+        self.assertEqual(result['model'], 'fixture/configured-test-model')
+        self.assertEqual(factory.call_args.kwargs['model'], 'fixture/configured-test-model')
 
     async def test_gemini_default_model_visible_parts_and_empty_response(self):
         real_client = httpx.AsyncClient

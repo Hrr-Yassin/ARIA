@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import shlex
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -135,16 +136,64 @@ class MappingCase(OfflineCase):
     async def map(self, steps=12):
         return await self.finish(await self.start(steps))
 
+    async def pending_fixture_observation(self, engine: ae.AutonomousEngine) -> dict | None:
+        async with asyncio.timeout(5):
+            while True:
+                pending = engine.get_pending_approvals(SID)
+                if pending:
+                    proposal, = pending
+                    return proposal
+                task = engine._tasks.get(SID)
+                if not task or task.done():
+                    return None
+                await asyncio.sleep(0.01)
+
+    def fixture_observation_url(self, path: str) -> str:
+        if path.startswith('/'):
+            return ORIGIN + path
+        self.assertEqual(path, f'http://{HOST}:4711/')
+        return path
+
+    async def approve_fixture_proposal(self, engine: ae.AutonomousEngine, proposal: dict, expected_url: str) -> str:
+        self.assertIsInstance(ae.worker_jobs.client, Lab)
+        self.assertEqual(proposal['tool'], 'curl')
+        self.assertEqual(shlex.split(proposal['command']), ['curl', '-s', '-S', '-i', '-m', '10', expected_url])
+        action_id = proposal['action_id']
+        result = await engine.provide_approval_decision(SID, action_id, 'approve', '', user_id=OWNER)
+        self.assertEqual(result['status'], 'recorded')
+        return action_id
+
+    async def approve_fixture_observation(self, engine: ae.AutonomousEngine, path: str) -> str:
+        proposal = await self.pending_fixture_observation(engine)
+        self.assertIsNotNone(proposal, f'No approval was requested for {path}')
+        return await self.approve_fixture_proposal(engine, proposal, self.fixture_observation_url(path))
+
+    async def finish_fixture_observations(self, engine: ae.AutonomousEngine, *paths: str) -> dict:
+        """Provide explicit mock decisions for listed, read-only fixture requests."""
+        remaining = {self.fixture_observation_url(path) for path in paths}
+        while (proposal := await self.pending_fixture_observation(engine)) is not None:
+            url = shlex.split(proposal['command'])[-1]
+            self.assertIn(url, remaining, 'Unexpected synthetic observation')
+            await self.approve_fixture_proposal(engine, proposal, url)
+            remaining.remove(url)
+        status = await self.finish(engine)
+        self.assertFalse(remaining, (remaining, status['reason_code']))
+        return status
+
+    async def map_fixture(self, *paths: str, steps: int = 12) -> dict:
+        return await self.finish_fixture_observations(await self.start(steps), *paths)
+
 
 SITE = {'/': html('/a', '/b', '/o/1', '/logout', 'http://198.51.100.7/x', 'http://192.0.2.10:9/y'), '/a': html('/c'),
         '/b': (403, 'text/html', 'no'), '/c': html(), '/o/1': (200, 'application/json', '{"next":"/o/2"}'),
         '/o/2': (200, 'application/json', '{}')}
+SITE_OBSERVATIONS = ('/', '/a', '/b', '/c', '/o/1', '/o/2', '/robots.txt', '/sitemap.xml', '/openapi.json')
 
 
 class LoopTests(MappingCase):
     async def test_maps_until_nothing_is_left_without_any_model_call(self):
         with self.lab(SITE) as lab:
-            status = await self.map()
+            status = await self.map_fixture(*SITE_OBSERVATIONS)
         self.assertEqual((status['run_state'], status['reason_code'], status['model_calls']),
                          ('completed', 'required_observations_completed', 0))
         self.assertLessEqual({'/', '/a', '/b', '/c', '/o/1', '/o/2'}, set(lab.sent))
@@ -158,7 +207,7 @@ class LoopTests(MappingCase):
 
     async def test_a_failing_page_is_recorded_and_the_rest_is_still_mapped(self):
         with self.lab({**SITE, '/a': 28, '/b': 52}) as lab:
-            status = await self.map()
+            status = await self.map_fixture(*(path for path in SITE_OBSERVATIONS if path != '/c'))
         self.assertEqual(status['run_state'], 'completed')
         self.assertIn('/o/2', lab.sent)
         self.assertEqual(lab.sent.count('/a'), 1)
@@ -167,40 +216,45 @@ class LoopTests(MappingCase):
         self.assertEqual(len(status['evidence_job_ids']), status['successful_steps'])
 
     async def test_consecutive_target_failures_stop_the_run(self):
-        with self.lab({'/': html(*[f'/p{n}x' for n in range(9)]), **{f'/p{n}x': 7 for n in range(9)}}) as lab:
-            lab.site.update({'/robots.txt': 7, '/sitemap.xml': 7, '/openapi.json': 7})
-            status = await self.map()
+        paths = [f'/p{n}x' for n in range(9)]
+        with self.lab({'/': html(*paths), **dict.fromkeys(paths, 7)}) as lab, \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', *paths[:5])
         self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'target_unreachable'))
         self.assertEqual(len(lab.sent), 6)
 
     async def test_a_port_that_does_not_speak_http_does_not_end_the_run(self):
         scope = {'targets': [HOST], 'ports': [4711, 8080]}
-        with self.lab(SITE, scope) as lab:
-            lab.site['http://192.0.2.10:4711/'] = 1  # curl: received HTTP/0.9 when not allowed
-            status = await self.map()
+        other_root = f'http://{HOST}:4711/'
+        with self.lab(SITE, scope) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
+            lab.site[other_root] = 1  # The scripted port does not speak HTTP.
+            paths = [path for path in SITE_OBSERVATIONS if path not in {'/robots.txt', '/sitemap.xml', '/openapi.json'}]
+            status = await self.map_fixture(other_root, *paths)
         self.assertEqual(status['run_state'], 'completed')
         self.assertEqual([path for path in lab.sent if '4711' in path], ['http://192.0.2.10:4711/'])
         self.assertIn('/o/2', lab.sent)
 
     async def test_worker_faults_still_stop_immediately(self):
         for code in (-1, 2, 126, 127):
-            with self.subTest(code=code), self.lab({**SITE, '/a': code, '/b': code, '/o/1': code}) as lab:
-                for seed in ('/robots.txt', '/sitemap.xml', '/openapi.json'):
-                    lab.site[seed] = code
-                status = await self.map()
+            with self.subTest(code=code), self.lab({'/': html('/a'), '/a': code}) as lab, \
+                    patch('orchestrator.investigation_frontier.SEEDS', ()):
+                status = await self.map_fixture('/', '/a')
                 self.assertEqual((status['run_state'], status['reason_code']), ('failed', 'worker_exit_nonzero'))
                 self.assertEqual(len(lab.sent), 2)
 
     async def test_step_budget_is_not_exceeded_and_is_reported(self):
-        with self.lab(SITE) as lab:
-            status = await self.map(steps=3)
+        with self.lab({'/': html('/a'), '/a': html('/b'), '/b': html('/c')}) as lab, \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', '/a', '/b', steps=3)
         self.assertEqual((status['run_state'], status['reason_code'], len(lab.sent)), ('blocked', 'step_budget_exhausted', 3))
         self.assertGreater(status['surface']['pending'], 0)
 
     async def test_an_empty_or_unreachable_start_is_never_complete(self):
-        with self.lab({path: 7 for path in ('/', '/robots.txt', '/sitemap.xml', '/openapi.json')}):
-            status = await self.map()
+        paths = ('/', '/robots.txt', '/sitemap.xml', '/openapi.json')
+        with self.lab(dict.fromkeys(paths, 7)) as lab:
+            status = await self.map_fixture('/')
         self.assertEqual(status['run_state'], 'blocked')
+        self.assertEqual(lab.sent, ['/'])
         self.assertFalse(status['completion']['complete'])
 
     async def test_existing_goals_still_need_their_own_planner_and_stop_on_failure(self):
@@ -208,12 +262,12 @@ class LoopTests(MappingCase):
             lab.preflight.side_effect = None
             lab.preflight.return_value = {'ready': True}
             lab.planner.side_effect = None
-            lab.planner.return_value = {'commands': [{'command': f'curl -s -i {ORIGIN}/a', 'tool': 'curl'}]}
+            lab.planner.return_value = {'commands': [{'command': f'curl -s -S -i -m 10 {ORIGIN}/a', 'tool': 'curl'}]}
             lab.site['/a'] = 28
             engine = ae.AutonomousEngine()
             with patch.object(ae.AutonomousEngine, '_specialist_context', AsyncMock(return_value={})):
                 await engine.start(SID, OWNER, goal='http_check', target=HOST)
-                status = await self.finish(engine)
+                status = await self.finish_fixture_observations(engine, '/a')
         self.assertEqual((status['run_state'], lab.sent), ('failed', ['/a']))
 
 
@@ -290,7 +344,7 @@ class ScopeTests(MappingCase):
     async def test_bug_bounty_mapping_starts_and_keeps_to_the_program(self):
         with self.lab({**SITE, '/': html('/a', '/o/1', '/%61', '/b')}, self.program(exclusions=['/b'])) as lab, \
                 patch.object(ae.AutonomousEngine, '_pace', AsyncMock()):
-            status = await self.map()
+            status = await self.map_fixture(*(path for path in SITE_OBSERVATIONS if path != '/b'))
         self.assertEqual(status['run_state'], 'completed')
         self.assertIn('/o/2', lab.sent)
         self.assertNotIn('/b', lab.sent)
@@ -299,7 +353,7 @@ class ScopeTests(MappingCase):
     async def test_a_path_scoped_program_starts_and_stays_below_its_path(self):
         site = {'/shop': html('/shop/x', '/outside', '/shopping'), '/shop/x': html('/')}
         with self.lab(site, self.program(path='/shop')) as lab, patch.object(ae.AutonomousEngine, '_pace', AsyncMock()):
-            status = await self.map()
+            status = await self.map_fixture('/shop', '/shop/x')
         self.assertEqual(lab.sent, ['/shop', '/shop/x'])
         self.assertEqual(status['run_state'], 'completed')
 
@@ -343,13 +397,13 @@ class ScopeTests(MappingCase):
             self.assertEqual(waits, [])
 
     async def test_scope_change_during_a_run_stops_dispatch(self):
-        with self.lab(SITE) as lab:
+        with self.lab({'/': html('/a'), '/a': html('/b')}) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
             async def narrow(url):
                 if url.endswith('/a'):
                     lab.scope = {'targets': ['198.51.100.1'], 'ports': [8080]}
             lab.before = narrow
-            status = await self.map()
-        self.assertEqual(lab.sent[-1], '/a')
+            status = await self.map_fixture('/', '/a')
+        self.assertEqual(lab.sent, ['/', '/a'])
         self.assertEqual((status['run_state'], status['reason_code']), ('blocked', 'scope_changed'))
 
 
@@ -362,27 +416,29 @@ class RecoveryTests(MappingCase):
         await lab.backend.recover()
 
     async def test_restart_repeats_nothing_and_ends_with_the_same_map(self):
-        with self.lab({**SITE, '/b': 28}) as lab:
-            complete = await self.map()
-        with self.lab({**SITE, '/b': 28}, threshold='green_only') as lab:
-            engine = await self.start()
-            for _ in range(5):
-                await ApprovalTests.decide(self, engine, 'approve')
-                await asyncio.sleep(0.02)
-            for _ in range(200):
-                if engine.get_pending_approvals(SID) and engine._runs[SID].run_state == 'awaiting_approval':
-                    break
-                await asyncio.sleep(0.01)
-            before = list(lab.sent)
-            await self.crash(engine, lab)
-            engine = ae.AutonomousEngine()
-            with patch.object(settings, 'AUTO_RISK_THRESHOLD', 'green_orange'):
-                restored = await engine.restore(SID, OWNER)
-                self.assertEqual(restored['status'], 'restored')
-                engine._runs[SID].risk_threshold = 'green_orange'
+        site = {'/': html('/a'), '/a': html('/b'), '/b': 28}
+        with patch('orchestrator.investigation_frontier.SEEDS', ()):
+            with self.lab(site):
+                complete = await self.map_fixture('/', '/a', '/b')
+            with self.lab(site, threshold='green_only') as lab:
+                engine = await self.start()
+                await self.approve_fixture_observation(engine, '/')
+                await self.approve_fixture_observation(engine, '/a')
+                pending = await self.pending_fixture_observation(engine)
+                self.assertIsNotNone(pending)
+                before = list(lab.sent)
+                await self.crash(engine, lab)
+                engine = ae.AutonomousEngine()
+                self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
+                renewed = await self.pending_fixture_observation(engine)
+                self.assertIsNotNone(renewed)
+                self.assertNotEqual(renewed['action_id'], pending['action_id'])
+                denied = await engine.provide_approval_decision(SID, pending['action_id'], 'approve', '', user_id=OWNER)
+                self.assertEqual(denied['status'], 'error')
+                self.assertEqual(lab.sent, before)
+                await self.approve_fixture_proposal(engine, renewed, ORIGIN + '/b')
                 status = await self.finish(engine)
-        self.assertEqual(lab.sent[:len(before)], before)
-        self.assertEqual(len(lab.sent), len(set(lab.sent)))
+        self.assertEqual(lab.sent, ['/', '/a', '/b'])
         self.assertEqual(status['run_state'], 'completed')
         for field in ('known', 'access_controlled', 'object_references', 'failed', 'requested'):
             self.assertEqual(status['surface'][field], complete['surface'][field], field)
@@ -398,45 +454,48 @@ class RecoveryTests(MappingCase):
             lab.auth.rows[job_id] = replace(lab.auth.rows[job_id], command=f'curl -s -S -i -m 10 {ORIGIN}/planted')
         for name, tamper in (('output', alter), ('authorization', lambda lab: lab.auth.rows.clear()), ('rebound', rebind),
                              ('expired', lambda lab: next(iter(lab.jobs.values())).update(expired=True))):
-            # A slow target keeps the run unfinished when it is interrupted.
-            with self.subTest(name=name), self.lab({**SITE, '/': html(*[f'/p{n}x' for n in range(9)])}, threshold='green_only') as lab:
+            with self.subTest(name=name), self.lab({'/': html('/a'), '/a': html()}, threshold='green_only') as lab, \
+                    patch('orchestrator.investigation_frontier.SEEDS', ()):
                 engine = await self.start()
-                for _ in range(2):
-                    await ApprovalTests.decide(self, engine, 'approve')
-                    await asyncio.sleep(0.02)
-                for _ in range(200):
-                    if engine.get_pending_approvals(SID):
-                        break
-                    await asyncio.sleep(0.01)
+                await self.approve_fixture_observation(engine, '/')
+                self.assertIsNotNone(await self.pending_fixture_observation(engine))
                 await self.crash(engine, lab)
                 sent = list(lab.sent)
                 tamper(lab)
                 engine = ae.AutonomousEngine()
                 result = await engine.restore(SID, OWNER)
-                status = await self.finish(engine) if result['status'] == 'restored' else result
+                if result['status'] == 'restored':
+                    # A restore can present work again. No replay is authorized by the old decision.
+                    await self.pending_fixture_observation(engine)
+                    self.assertEqual(lab.sent, sent)
+                    await engine.request_graceful_stop(SID, OWNER)
+                    status = await self.finish(engine)
+                else:
+                    status = result
                 self.assertNotEqual(status.get('run_state'), 'completed')
                 self.assertEqual(lab.sent, sent)
 
     async def test_a_worker_outage_while_reading_receipts_is_resumable(self):
-        with self.lab(SITE) as lab:
+        with self.lab({'/': html('/a'), '/a': html('/b'), '/b': html()}) as lab, \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
             async def fail(url):
                 lab.outage = url.endswith('/a')
             lab.before = fail
             engine = await self.start()
-            status = await self.finish(engine)
+            status = await self.finish_fixture_observations(engine, '/', '/a')
             sent = list(lab.sent)
             self.assertEqual((status['run_state'], status['reason_code'], sent[-1]), ('blocked', 'run_interrupted', '/a'))
             self.assertIn(status['reason_code'], ae.RESTORABLE_BLOCKED_REASONS)
             lab.outage, lab.before = False, None
             engine = ae.AutonomousEngine()
             self.assertEqual((await engine.restore(SID, OWNER))['status'], 'restored')
-            status = await self.finish(engine)
+            status = await self.finish_fixture_observations(engine, '/b')
         self.assertEqual(status['run_state'], 'completed')
         self.assertEqual(len(lab.sent), len(set(lab.sent)))
 
     async def test_an_outage_at_the_start_of_a_new_run_repeats_nothing(self):
-        with self.lab(SITE) as lab:
-            await self.map()
+        with self.lab({'/': html('/a'), '/a': html()}) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
+            await self.map_fixture('/', '/a')
             sent = list(lab.sent)
             lab.outage = True
             blocked = await self.map()
@@ -446,8 +505,8 @@ class RecoveryTests(MappingCase):
         self.assertEqual((lab.sent, status['run_state']), (sent, 'completed'))
 
     async def test_checkpoints_without_the_new_field_load_and_malformed_ones_do_not(self):
-        with self.lab({**SITE, '/b': 28}) as lab:
-            await self.map()
+        with self.lab({'/': html('/b'), '/b': 28}) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
+            await self.map_fixture('/', '/b')
             row = (await lab.backend.latest(SID))
         checkpoint = build_checkpoint(row)
         self.assertEqual(len(validate_checkpoint(checkpoint)['settled_command_hashes']), 1)  # the failed /b
@@ -460,13 +519,14 @@ class RecoveryTests(MappingCase):
 
 
 class ContinuationTests(MappingCase):
-    BIG = {'/': html(*[f'/s{n}x' for n in range(10)]), **{f'/s{n}x': html(f'/s{n}x/deep') for n in range(10)}}
-
     async def test_the_next_run_continues_and_the_last_one_completes(self):
-        with self.lab(self.BIG) as lab:
+        paths = ['/', *(f'/docs/page-{n}' for n in range(15))]
+        site = {path: html(next_path) for path, next_path in zip(paths, paths[1:])}
+        site[paths[-1]] = html()
+        with self.lab(site) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
             states = []
-            for _ in range(6):
-                status = await self.map(steps=6)
+            for offset in range(0, len(paths), 6):
+                status = await self.map_fixture(*paths[offset:offset + 6], steps=6)
                 states.append(status['reason_code'])
                 if status['run_state'] == 'completed':
                     break
@@ -476,8 +536,8 @@ class ContinuationTests(MappingCase):
         self.assertGreater(status['surface']['prior_receipts'], 6)
 
     async def test_a_finished_map_completes_again_without_any_request(self):
-        with self.lab(SITE) as lab:
-            await self.map()
+        with self.lab({'/': html('/a'), '/a': html()}) as lab, patch('orchestrator.investigation_frontier.SEEDS', ()):
+            await self.map_fixture('/', '/a')
             sent = list(lab.sent)
             status = await self.map()
         self.assertEqual((status['run_state'], lab.sent, status['steps_taken']), ('completed', sent, 0))
@@ -492,43 +552,47 @@ class ContinuationTests(MappingCase):
         def alter(lab):
             for job in lab.jobs.values():
                 job['snapshot'] = {**job['snapshot'], 'stdout': job['snapshot']['stdout'].replace('/a', '/planted')}
+        site = {'/': html('/a'), '/a': html('/b', extra='<p>Archive index /a</p>'), '/b': html()}
         for change in (age, expire, alter):
-            with self.subTest(change=change.__name__), self.lab(SITE) as lab:
-                await self.map()
+            with self.subTest(change=change.__name__), self.lab(site) as lab, \
+                    patch('orchestrator.investigation_frontier.SEEDS', ()):
+                await self.map_fixture('/', '/a', '/b')
                 first = list(lab.sent)
                 change(lab)
-                status = await self.map()
                 # Only the two pages whose stored output really changed lose their receipts.
                 again = ['/', '/a'] if change is alter else sorted(first)
+                status = await self.map_fixture(*again)
                 self.assertEqual(sorted(lab.sent[len(first):]), again)
                 self.assertNotIn('/planted', lab.sent)
                 self.assertEqual(status['surface']['prior_receipts'], len(first) - len(again))
 
     async def test_malformed_history_rows_are_ignored(self):
         with self.lab(SITE) as lab:
-            await self.map()
+            await self.map_fixture(*SITE_OBSERVATIONS)
             first = len(lab.sent)
-            for job, value in zip(lab.jobs.values(), ('yesterday', None, float('nan'), True, [], {})):
+            invalid_jobs = list(zip(lab.jobs.values(), ('yesterday', None, float('nan'), True, [], {})))
+            for job, value in invalid_jobs:
                 job['created_at'] = value
-            status = await self.map()
+            status = await self.map_fixture(*lab.sent[:len(invalid_jobs)])
         self.assertEqual(status['run_state'], 'completed')
         self.assertEqual(len(lab.sent), first + 6)
 
     async def test_history_of_another_observation_or_command_shape_is_ignored(self):
         with self.lab(SITE) as lab:
-            await self.map()
+            await self.map_fixture(*SITE_OBSERVATIONS)
             first = len(lab.sent)
             for job_id in lab.knowledge:
                 lab.knowledge[job_id] = ('port_discovery', 'other-run')
-            await self.map()
+            await self.map_fixture(*SITE_OBSERVATIONS)
             self.assertEqual(len(lab.sent), 2 * first)
 
     async def test_earlier_failures_are_retried_last_in_a_new_run(self):
-        with self.lab({**SITE, '/a': 28}) as lab:
-            await self.map()
+        with self.lab({'/': html('/a'), '/a': 28, '/c': html()}) as lab, \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            await self.map_fixture('/', '/a')
             lab.sent.clear()
-            lab.site.update({'/a': SITE['/a']})
-            status = await self.map()
+            lab.site['/a'] = html('/c')
+            status = await self.map_fixture('/a', '/c')
         self.assertEqual(lab.sent, ['/a', '/c'])
         self.assertEqual(status['run_state'], 'completed')
 
@@ -560,8 +624,8 @@ class BrowserTests(MappingCase):
         self.assertFalse(type(settings).model_fields['BROWSER_DISCOVERY_ENABLED'].default)
         observe = AsyncMock()
         with self.lab(self.PAGES), patch('orchestrator.browser_discovery.observe', observe), \
-                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', False):
-            status = await self.map()
+                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', False), patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', '/a.js')
         observe.assert_not_awaited()
         self.assertEqual(status['surface']['browser'], {})
 
@@ -571,8 +635,8 @@ class BrowserTests(MappingCase):
             self.assertLessEqual(set(responses), {ORIGIN + path for path in ('/', '/a.js', '/rt/rows')})
             return {'engine': 'chromium', 'pages': {}, 'attempts': [self.attempt('GET', '/rt/rows'), self.attempt('DELETE', '/rt/rows')]}
         with self.lab(self.PAGES) as lab, patch('orchestrator.browser_discovery.observe', AsyncMock(side_effect=observe)) as called, \
-                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True):
-            status = await self.map()
+                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True), patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', '/a.js', '/rt/rows')
         self.assertIn('/rt/rows', lab.sent)
         self.assertEqual(status['surface']['actions'][0]['method'], 'DELETE')
         self.assertEqual(status['surface']['browser']['sent_requests'], 0)
@@ -585,8 +649,9 @@ class BrowserTests(MappingCase):
             seen.append(sum(len(item['body']) for item in responses.values()))
             return {'engine': 'chromium', 'pages': {}, 'attempts': []}
         with self.lab(self.PAGES), patch('orchestrator.browser_discovery.observe', AsyncMock(side_effect=observe)), \
-                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True), patch.object(ae, 'MAX_RENDER_CHARACTERS', 30):
-            await self.map()
+                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True), patch.object(ae, 'MAX_RENDER_CHARACTERS', 30), \
+                patch('orchestrator.investigation_frontier.SEEDS', ()):
+            await self.map_fixture('/', '/a.js')
         self.assertTrue(seen)
         self.assertLessEqual(max(seen), 30)
 
@@ -594,8 +659,8 @@ class BrowserTests(MappingCase):
         from orchestrator.browser_discovery import BrowserUnavailable
         observe = AsyncMock(side_effect=BrowserUnavailable('sandbox_unavailable'))
         with self.lab(self.PAGES), patch('orchestrator.browser_discovery.observe', observe), \
-                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True):
-            status = await self.map()
+                patch.object(settings, 'BROWSER_DISCOVERY_ENABLED', True), patch('orchestrator.investigation_frontier.SEEDS', ()):
+            status = await self.map_fixture('/', '/a.js')
         self.assertEqual(status['run_state'], 'completed')
         self.assertEqual(status['surface']['browser'], {'status': 'unavailable', 'reason': 'sandbox_unavailable'})
         observe.assert_awaited_once()

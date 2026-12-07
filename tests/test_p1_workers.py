@@ -257,13 +257,19 @@ class WorkerTests(OfflineCase):
             return {'owner_id':'alice','scope':{'targets':['192.0.2.1']},'worker_epoch':self.store.epochs.get('a',0),'worker_blocked':'a' in self.store.fenced}
         sink=AsyncMock(return_value={'exit_code':0})
         authorization=ExecutionAuthorization(MemoryStore(),context,sink)
-        proposal=await authorization.propose('alice','a','nmap 192.0.2.1')
+        command = 'curl -I http://192.0.2.1/'
+        proposal=await authorization.propose('alice','a',command)
+        await authorization.decide('alice','a',proposal.id,'approve')
         await self.jobs.cancel_session('alice','a')
         with self.assertRaises(HTTPException):await self.jobs.resume_session('bob','a')
         with self.assertRaises(HTTPException):await authorization.execute('alice','a',proposal.command,action_id=proposal.id)
         await self.jobs.resume_session('alice','a')
         with self.assertRaises(HTTPException):await authorization.execute('alice','a',proposal.command,action_id=proposal.id)
-        await authorization.execute('alice','a','nmap 192.0.2.1')
+        with self.assertRaises(HTTPException):
+            await authorization.execute('alice','a',command)
+        fresh = await authorization.propose('alice','a',command)
+        await authorization.decide('alice','a',fresh.id,'approve')
+        await authorization.execute('alice','a',command,action_id=fresh.id)
         sink.assert_awaited_once()
 
     async def test_oversized_worker_response_is_stopped_during_streaming(self):

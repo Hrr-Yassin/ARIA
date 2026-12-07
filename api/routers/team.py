@@ -126,9 +126,14 @@ async def model_status(session_id: str, user: TokenData = Depends(get_current_us
     return await model_accounting.status(session_id, user.user_id)
 
 
+class BudgetApproval(ModelLimits):
+    expected_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+
+
 @router.put('/{session_id}/model-budget')
-async def configure_model_budget(session_id: str, body: ModelLimits, user: TokenData = Depends(get_current_user)):
-    return await model_accounting.configure(session_id, user.user_id, body)
+async def configure_model_budget(session_id: str, body: BudgetApproval, user: TokenData = Depends(get_current_user)):
+    limits = ModelLimits.model_validate(body.model_dump(exclude={'expected_revision'}))
+    return await model_accounting.configure(session_id, user.user_id, limits, expected_revision=body.expected_revision)
 
 
 class ReconcileAttempt(Strict):
@@ -189,12 +194,18 @@ async def refresh_model_tariff(session_id: str, user: TokenData = Depends(get_cu
     from config.settings import settings
     from llm.provider_tariffs import fetch_quote
     from memory.database_models import async_session, DecisionLog
+    from memory.mission_cognition import mission_cognition
     from memory.program_policy import owned_engagement
     # Check ownership before provider I/O; reacquire the row for persistence.
     async with async_session() as db:
-        await owned_engagement(db, session_id, user.user_id)
-        quote = await fetch_quote(db, user.user_id, settings.OPENROUTER_MODEL)
+        await owned_engagement(db, session_id, user.user_id, read_only=True)
+        configuration = await mission_cognition.configuration_locked(db, session_id, user.user_id)
+        model = configuration['model_id'] if configuration else settings.OPENROUTER_MODEL
+        quote = await fetch_quote(db, user.user_id, model)
         session = await owned_engagement(db, session_id, user.user_id)
+        latest = await mission_cognition.configuration_locked(db, session_id, user.user_id)
+        if latest and latest['model_id'] != quote['model']:
+            raise HTTPException(409, 'Mission model selection changed. Refresh the tariff again.')
         metadata = dict(session.metadata_ or {})
         metadata['model_tariffs'] = {**metadata.get('model_tariffs', {}), quote['model']: quote}
         quote = {**quote, 'tariff_rollover': _roll_tariff(metadata, quote)}

@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     Column, String, Text, Integer, Float, Boolean, DateTime, JSON,
-    ForeignKey, Enum as SAEnum, Index, UniqueConstraint
+    CheckConstraint, ForeignKey, Enum as SAEnum, Index, UniqueConstraint, text
 )
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -266,6 +266,11 @@ class DecisionLog(Base):
         Index("ix_decision_session", "session_id"),
         Index("ix_decision_time", "created_at"),
         Index("ix_decision_type", "decision_type"),
+        Index(
+            "ix_decision_team_collection_sequence", "session_id", "user_id",
+            text("(metadata ->> 'collection')"), text("((metadata ->> 'sequence')::integer)"),
+            postgresql_where=text("decision_type IN ('team_event', 'mission_cognition_event')"),
+        ),
     )
 
 
@@ -305,13 +310,34 @@ async def init_db():
     from sqlalchemy import text
     async with engine.connect() as conn:
         revision = await conn.scalar(text("SELECT version_num FROM alembic_version"))
-        if revision != "0005":
+        if revision != "0008":
             raise RuntimeError("Database revision unsupported; run python -m alembic upgrade head")
 
 
 async def get_db():
     async with async_session() as session:
         yield session
+
+
+class MissionReviewJob(Base):
+    """Outbox for bounded processing of already retained evidence."""
+    __tablename__ = "mission_review_jobs"
+
+    id = Column(String(36), primary_key=True)
+    session_id = Column(String(36), ForeignKey("pentest_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(String(36), nullable=False)
+    request_id = Column(String(36), nullable=False)
+    kind = Column(String(24), nullable=False, server_default="objective_check")
+    objective_id = Column(String(100), nullable=True)
+    generation = Column(Integer, nullable=False)
+    delivery_attempts = Column(Integer, nullable=False, server_default="0")
+    available_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        Index("ix_mission_review_jobs_due", "available_at", "id"),
+        CheckConstraint("(kind = 'objective_check' AND objective_id IS NOT NULL) OR "
+                        "(kind = 'plan_rebuild' AND objective_id IS NULL)", name="ck_mission_review_job_target"),
+    )
 
 
 class AutonomousRun(Base):

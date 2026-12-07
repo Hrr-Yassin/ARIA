@@ -10,11 +10,12 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 import structlog
+from fastapi import HTTPException
 from sqlalchemy import select, update, delete
 
 from config.settings import settings
 from memory.database_models import (
-    PentestSession, Finding, ChatLog, AuditLog, Playbook,
+    PentestSession, Finding, ChatLog, AuditLog, Playbook, User,
     SessionStatus, PentestPhase, AuditAction, RiskLevel,
     async_session,
 )
@@ -88,16 +89,45 @@ class SessionManager:
 
     async def create_session(self, user_id: str, target: str, name: str = "",
                              context_type: str = "internal_corporate",
-                             scope: dict = None) -> dict:
+                             scope: dict | None = None, *, creation_request_id: uuid.UUID | None = None,
+                             opening_message: str | None = None) -> dict:
         from llm.engagement_budget import ModelLimits
+        from memory.engagement_profiles import SESSION_DEFAULT_LIMITS
 
-        session_id = str(uuid.uuid4())
+        metadata = {"model_limits": ModelLimits(**SESSION_DEFAULT_LIMITS).model_dump(),
+                    "model_budget_source": "session_default"}
+        if opening_message is not None:
+            from memory.access_scope import DEFENSIVE_ASSISTANCE
+            from memory.mission_context import REVIEW_SCOPE
+            from memory.team_tasks import digest, public
+
+            if creation_request_id is None:
+                raise ValueError("A conversation requires a creation request ID")
+            target, context_type, scope = "", DEFENSIVE_ASSISTANCE, REVIEW_SCOPE
+            metadata["opening_message_digest"] = digest(opening_message)
+            opening_message = public(opening_message)
+            title = " ".join(opening_message.split())
+            name = title if len(title) <= 100 else title[:97].rstrip() + "…"
+
+        session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"aria-create-mission:{user_id}:{creation_request_id}")
+                         if creation_request_id else uuid.uuid4())
         if not name:
             name = f"Pentest {target}"
 
-        from memory.engagement_profiles import SESSION_DEFAULT_LIMITS
-        model_limits = ModelLimits(**SESSION_DEFAULT_LIMITS)
         async with async_session() as db:
+            if creation_request_id is not None:
+                active_owner = await db.scalar(select(User.id).where(
+                    User.id == user_id, User.is_active.is_(True),
+                ).with_for_update())
+                if active_owner is None:
+                    raise HTTPException(403, 'Session owner is unavailable')
+                existing = await db.get(PentestSession, session_id)
+                if existing is not None:
+                    if (existing.user_id, existing.name, existing.target, existing.context_type) != (
+                            user_id, name, target, context_type) or (existing.metadata_ or {}).get(
+                            "opening_message_digest") != metadata.get("opening_message_digest"):
+                        raise HTTPException(409, 'Request ID already bound to a different mission')
+                    return {"session_id": session_id, "name": existing.name, "target": existing.target}
             session = PentestSession(
                 id=session_id,
                 user_id=user_id,
@@ -105,9 +135,14 @@ class SessionManager:
                 target=target,
                 scope=scope or {"targets": [target], "exclusions": []},
                 context_type=context_type,
-                metadata_={"model_limits": model_limits.model_dump(), "model_budget_source": "session_default"},
+                metadata_=metadata,
             )
             db.add(session)
+            if creation_request_id is not None:
+                from memory.mission_cognition import mission_cognition
+
+                await db.flush()
+                await mission_cognition.record_creation(db, session_id, user_id, creation_request_id, opening_message)
             await db.commit()
 
         # Cache in Redis

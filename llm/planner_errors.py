@@ -2,8 +2,9 @@
 import re
 
 MESSAGES = {
-    'no_keys': 'No model key configured. Add a provider key or configure local-only routing.',
-    'model_not_configured': 'Set LOCAL_LLM_MODEL to an installed local model.',
+    'no_keys': 'Add an active OpenRouter key in settings.',
+    'model_not_configured': 'Select a concrete OpenRouter model.',
+    'openrouter_required': 'ARIA uses OpenRouter. Set LLM_ROUTING=cloud for legacy inference and approve OpenRouter pricing.',
     'local_model_unavailable': 'Local model is unavailable or not installed. Check the local server and model name.',
     'model_tariff_missing': 'Configure an engagement tariff for the selected provider and model.',
     'model_tariff_invalid': 'The approved tariff for the selected provider and model is expired or invalid.',
@@ -22,8 +23,11 @@ MESSAGES = {
     'validation_budget_exhausted': 'Model validation budget is exhausted.',
     'local_model_request_failed': 'Local model request failed. Check server compatibility and availability.',
     'provider_timeout': 'Model provider timed out.',
-    'rate_limited': 'The model provider returned HTTP 429. The review produced no result.',
+    'rate_limited': 'OpenRouter rate-limited the request. Check model accounting for an unsettled reservation before retrying.',
     'saved_review_privacy_rejected': 'The saved review failed its data-sharing checks. Check the assigned evidence and its redaction.',
+    'mission_excerpt_rejected': 'The shared excerpt failed its data-sharing checks. Remove sensitive material and try again.',
+    'mission_analysis_stale': 'The mission analysis request changed or has an existing model reservation.',
+    'mission_model_purpose_required': 'This mission permits only consented OpenRouter context extraction.',
     'model_output_truncated': 'Model output reached its token limit before completion; no proposal was accepted.',
     'malformed_model_output': 'Model returned an invalid or incomplete structured response; no proposal was accepted.',
 }
@@ -52,9 +56,10 @@ _ORIGIN = {
                'validation_budget_exhausted', 'model_accounting_inconsistent', 'campaign_budget_unavailable',
                'model_budget_approval_required'},
     'policy': {'model_budget_denied', 'model_provider_sharing_denied', 'saved_review_privacy_rejected',
-               'campaign_not_running', 'task_not_running'},
+               'campaign_not_running', 'task_not_running', 'mission_excerpt_rejected', 'mission_analysis_stale',
+               'mission_model_purpose_required'},
     'configuration': {'no_keys', 'no_key', 'no_candidates', 'model_not_configured', 'model_tariff_missing',
-                      'model_tariff_invalid', 'provider_route_invalid', 'http_401', 'http_403', 'http_404'},
+                      'model_tariff_invalid', 'openrouter_required', 'provider_route_invalid', 'http_401', 'http_403', 'http_404'},
     'application': {'provider_authorization_or_storage_unavailable'},
 }
 _BY_CODE = {code: origin for origin, codes in _ORIGIN.items() for code in codes}

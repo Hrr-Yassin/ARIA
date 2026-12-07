@@ -35,6 +35,7 @@ from api.routers import tool_registry as tool_registry_router
 from api.routers import tool_operations as tool_operations_router
 from api.routers import coding as coding_router
 from api.routers import mission as mission_router
+from api.routers import mission_cognition as cognition_router
 from config.settings import settings
 from memory.database_models import init_db
 from memory.session_manager import session_manager
@@ -145,11 +146,16 @@ async def lifespan(app: FastAPI):
              web_port=settings.WEB_PORT)
     retention_task = asyncio.create_task(application_map.retention_loop())
     reconcile_task = asyncio.create_task(worker_jobs.reconcile_loop())
+    background_tasks = [reconcile_task]
+    if settings.MISSION_REVIEW_QUEUE_ENABLED:
+        from orchestrator.mission_review_queue import relay_forever
+        background_tasks.append(asyncio.create_task(relay_forever()))
     try:
         yield
     finally:
-        reconcile_task.cancel()
-        await asyncio.gather(reconcile_task, return_exceptions=True)
+        for task in background_tasks:
+            task.cancel()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
         await _shutdown_resources(retention_task)
 
 
@@ -210,6 +216,7 @@ app.include_router(reports_router.router, prefix="/api/report", tags=["reports"]
 app.include_router(api_keys_router.router, prefix="/api/keys", tags=["api-keys"])
 app.include_router(admin_router.router, prefix="/api/admin", tags=["admin"])
 app.include_router(mission_router.router, prefix="/api/mission", tags=["mission-control"])
+app.include_router(cognition_router.router, prefix="/api/mission", tags=["mission-cognition"])
 
 
 # ── Auth Endpoints ───────────────────────────────────────────────────────
@@ -337,6 +344,7 @@ async def update_profile(body: ProfileUpdate,user: TokenData=Depends(get_current
 # ── Web UI Serving ───────────────────────────────────────────────────────
 
 WEB_DIR = Path(__file__).parent.parent / "web"
+MISSION_CONTROL_BUILD = WEB_DIR / "static" / "mission"
 
 def render_page(path: Path) -> HTMLResponse:
     """Version local assets by their contents; always revalidate the HTML shell."""
@@ -390,7 +398,7 @@ async def serve_chat(session_id: str):
 
 @app.get("/dashboard", response_class=HTMLResponse)
 async def serve_dashboard():
-    built = WEB_DIR / "static" / "mission" / "index.html"
+    built = MISSION_CONTROL_BUILD / "index.html"
     if built.is_file():
         # Vite fingerprints asset URLs. Revalidate the shell on each navigation.
         return HTMLResponse(built.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
@@ -403,6 +411,14 @@ async def serve_legacy_dashboard():
     if f.exists():
         return render_page(f)
     raise HTTPException(404, "dashboard.html not found")
+
+
+@app.get("/mission-workspace", response_class=HTMLResponse)
+async def serve_mission_workspace():
+    built = MISSION_CONTROL_BUILD / "index.html"
+    if not built.is_file():
+        raise HTTPException(503, "Build Mission Control to open Mission Workspace")
+    return HTMLResponse(built.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
 
 
 # Only explicit UI routes and the confined StaticFiles mount serve files.

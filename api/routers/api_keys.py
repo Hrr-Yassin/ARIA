@@ -15,7 +15,7 @@ router = APIRouter()
 
 
 class AddKeyRequest(BaseModel):
-    provider: str  # groq, gemini, openrouter
+    provider: str
     api_key: str
     label: Optional[str] = ""
     requests_limit: Optional[int] = 30
@@ -49,13 +49,15 @@ async def list_keys(user: TokenData = Depends(get_current_user)):
             "label": k.label,
             "masked_key": mask,
             "is_active": k.is_active,
+            "provider_available": k.provider == "openrouter",
             "requests_used": k.requests_used,
             "requests_limit": k.requests_limit,
             "last_error": k.last_error,
             "created_at": k.created_at.isoformat() if k.created_at else "",
         })
 
-    # Add pool status
+    # Project effective routing from the same saved records shown above.
+    pool_manager.load_user_keys(user.user_id, keys)
     pool_status = pool_manager.get_status(user.user_id)
     return {"keys": masked, "pool_status": pool_status}
 
@@ -63,8 +65,8 @@ async def list_keys(user: TokenData = Depends(get_current_user)):
 @router.post("/")
 async def add_key(body: AddKeyRequest, user: TokenData = Depends(get_current_user)):
     """Add a new API key."""
-    if body.provider not in ("groq", "gemini", "openrouter"):
-        raise HTTPException(400, "Provider must be groq, gemini, or openrouter")
+    if body.provider != "openrouter":
+        raise HTTPException(400, "Only OpenRouter credentials can be added")
 
     encrypted = pool_manager.encrypt_key(body.api_key)
 
@@ -132,6 +134,8 @@ async def update_key(key_id: str, body: UpdateKeyRequest,
         key = result.scalar_one_or_none()
         if not key:
             raise HTTPException(404, "Key not found")
+        if body.is_active is True and key.provider != "openrouter":
+            raise HTTPException(409, "Only OpenRouter credentials can be activated")
         if body.is_active is not None:
             key.is_active = body.is_active
         if body.requests_limit is not None:

@@ -29,6 +29,9 @@ class EvidenceReevaluationPostgres(unittest.IsolatedAsyncioTestCase):
         from fastapi import HTTPException
         from memory.burp_community import inspect_pair
         from memory.database_models import ChatLog, PentestSession, User, async_session, engine
+        from memory.mission_cognition import (
+            Context, Discussion, MissionCognition, Objective, PrepareReviewPlan, ReviewDecision, ReviseObjective, UpdateContext,
+        )
         from memory.team_tasks import ConflictDisposition, EvidenceInput, TeamStore
         from security.credentials import hash_password
         from security.encryption import evidence_cipher
@@ -62,6 +65,25 @@ class EvidenceReevaluationPostgres(unittest.IsolatedAsyncioTestCase):
         started = perf_counter()
         baseline = await store.catalog(sid, owner, first)
         first_catalog_ms = (perf_counter() - started) * 1000
+        cognition = MissionCognition()
+
+        async def change(model, **fields):
+            current = await cognition.view(sid, owner)
+            return await cognition.mutate(sid, owner, model(request_id=uuid.uuid4(), expected_revision=current['revision'], **fields))
+
+        await change(UpdateContext, type='context_updated', context=Context(
+            description='Review the saved availability observations.', language='en'))
+        await change(ReviseObjective, type='objective_revised', objective=Objective(
+            id='retained-observations', title='Compare availability reports', criteria=[
+                {'id': 'compare', 'statement': 'Explain any difference in the retained observations.',
+                 'evidence_references': [baseline['entity_id']]},
+            ]))
+        prepared = await change(PrepareReviewPlan, type='review_plan_prepared')
+        original_plan = prepared['data']['review_plan']
+        original_task, = original_plan['tasks']
+        accepted = await change(ReviewDecision, type='review_decided', review_id=original_task['id'], decision='approved')
+        await change(Discussion, type='discussion_added', text='Review based on the first saved observation.')
+        before_conflict = await cognition.view(sid, owner)
         original = store._record_candidate_conflict
 
         async def interrupt(*args):
@@ -75,6 +97,7 @@ class EvidenceReevaluationPostgres(unittest.IsolatedAsyncioTestCase):
         rolled_back = await store.view(sid, owner)
         self.assertEqual(rolled_back['cursor'], baseline['sequence'])
         self.assertEqual(rolled_back['evidence_conflicts'], [])
+        self.assertEqual(await cognition.view(sid, owner), before_conflict)
 
         mutate = store.mutate
 
@@ -103,6 +126,29 @@ class EvidenceReevaluationPostgres(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate['review_task_id'], task['id'])
         self.assertEqual(candidate['status_codes'], [200, 403])
         self.assertEqual(task['state'], 'queued')
+        reopened = await cognition.view(sid, owner)
+        self.assertEqual(reopened['review_plan']['status'], 'superseded')
+        self.assertEqual(reopened['review_plan']['id'], original_plan['id'])
+        events = await cognition.events(sid, owner, after=before_conflict['event_cursor'])
+        notification, = events['events']
+        self.assertEqual(notification['type'], 'review_inputs_changed')
+        self.assertEqual(notification['correlation_id'], candidate['id'])
+        self.assertEqual(reopened['event_cursor'], notification['sequence'])
+        with self.assertRaises(HTTPException) as stale_plan:
+            await change(ReviewDecision, type='review_decided', review_id=original_task['id'], decision='rejected')
+        self.assertEqual(stale_plan.exception.status_code, 409)
+        revision = await change(PrepareReviewPlan, type='review_plan_prepared')
+        current_plan = revision['data']['review_plan']
+        comparison, = current_plan['tasks']
+        self.assertEqual(comparison['kind'], 'compare_evidence_conflict')
+        self.assertEqual(comparison['status'], 'awaiting_review')
+        self.assertEqual(current_plan['evidence_conflicts']['items'][candidate['id']]['evidence_references'],
+                         candidate['evidence_references'])
+        self.assertEqual(current_plan['reflection']['conflict_changes'][0]['id'], candidate['id'])
+        await change(ReviewDecision, type='review_decided', review_id=comparison['id'], decision='approved')
+        self.assertEqual((await cognition.view(sid, owner))['review_plan']['tasks'][0]['completion_status'], 'blocked')
+        saved_events = await cognition.events(sid, owner)
+        self.assertIn(accepted['id'], [item['id'] for item in saved_events['events']])
         proc = await asyncio.create_subprocess_exec(sys.executable, '-m',
             'integration.test_evidence_reevaluation_postgres', 'candidate', sid, owner,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -120,23 +166,39 @@ class EvidenceReevaluationPostgres(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(denied.exception.status_code, 404)
         updated = await store.dispose_conflict(sid, owner, candidate['id'], disposition)
         self.assertEqual(updated['data']['revision'], 2)
+        self.assertEqual((await cognition.view(sid, owner))['review_plan']['status'], 'superseded')
         with self.assertRaises(HTTPException) as stale:
             await store.dispose_conflict(sid, owner, candidate['id'], disposition.model_copy(
                 update={'request_id': uuid.uuid4()}))
         self.assertEqual(stale.exception.status_code, 409)
+        rereview = await change(PrepareReviewPlan, type='review_plan_prepared')
+        self.assertEqual(rereview['data']['review_plan']['evidence_conflicts']['items'][candidate['id']]['revision'], 2)
         destination = os.environ.get('ARIA_EVIDENCE_SQL_RESULT')
-        if destination:
-            path = Path(destination).with_name('automatic-conflict.json')
-            path.write_text(json.dumps({'rollback_cursor': rolled_back['cursor'], 'deliveries': delivered,
-                                       'restarted': restarted,
-                                       'recovered': state, 'disposition': updated,
-                                       'sample_wall_ms': {'first_catalog': first_catalog_ms,
-                                           'two_competing_catalogs': competing_catalog_ms}}, indent=2) + '\n')
+        live_revision = 2
         if password and (assets := os.environ.get('ARIA_CONFLICT_BROWSER_ASSETS')):
             from integration.evidence_conflict_browser import exercise
             if not destination:
                 raise RuntimeError('Set ARIA_EVIDENCE_SQL_RESULT to retain the browser artifacts')
             await exercise(sid, owner, other, password, candidate, task, Path(assets), Path(destination).parent)
+            current = await store.view(sid, owner)
+            live_revision = current['evidence_conflicts'][0]['revision']
+        await store.dispose_conflict(sid, owner, candidate['id'], disposition.model_copy(update={
+            'request_id': uuid.uuid4(), 'expected_revision': live_revision, 'disposition': 'explained',
+        }))
+        resolved = await change(PrepareReviewPlan, type='review_plan_prepared')
+        self.assertEqual(resolved['data']['review_plan']['evidence_conflicts']['items'], {})
+        self.assertEqual(resolved['data']['review_plan']['tasks'][0]['kind'], 'review_retained_evidence')
+        self.assertEqual((await cognition.view(sid, owner))['objectives'][0]['status'], 'unconfirmed')
+        if destination:
+            path = Path(destination).with_name('automatic-conflict.json')
+            path.write_text(json.dumps({'rollback_cursor': rolled_back['cursor'], 'deliveries': delivered,
+                                       'restarted': restarted,
+                                       'recovered': state, 'disposition': updated,
+                                       'cognition': {'rollback_preserved_plan': True, 'notification': notification,
+                                                     'old_decision_preserved': True, 'compared_open_conflict': True,
+                                                     'explained_conflict_left_objective_unconfirmed': True},
+                                       'sample_wall_ms': {'first_catalog': first_catalog_ms,
+                                           'two_competing_catalogs': competing_catalog_ms}}, indent=2) + '\n')
 
     async def test_conflicts_commit_recover_and_review_without_dispatch(self):
         from fastapi import HTTPException

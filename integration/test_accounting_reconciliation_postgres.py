@@ -34,11 +34,13 @@ class AccountingReconciliationPostgres(unittest.IsolatedAsyncioTestCase):
         subprocess.run([sys.executable, '-m', 'alembic', 'upgrade', 'head'], check=True)
 
     async def asyncSetUp(self):
+        from config.settings import settings
         from llm.engagement_budget import ModelLimits, model_accounting
         from llm.pool_manager import pool_manager
         from llm.provider_tariffs import select_quote
         from memory.database_models import PentestSession, User, UserAPIKey, async_session, engine
 
+        self.enterContext(patch.object(settings, 'LLM_ROUTING', 'cloud'))
         await engine.dispose()
         self.addAsyncCleanup(engine.dispose)
         self.owner, self.foreign, self.sid, self.other_sid, self.key_id = (str(uuid.uuid4()) for _ in range(5))
