@@ -42,6 +42,60 @@ async def database_ready(url: str) -> None:
     raise RuntimeError('Disposable PostgreSQL did not start')
 
 
+async def exercise_competing_revision_retry(client: httpx.AsyncClient, owner: dict) -> None:
+    created = await client.post('/api/mission/cognition/sessions', headers=owner,
+                                json={'name': 'R19 competing revision recovery'})
+    created.raise_for_status()
+    path = f"/api/mission/{created.json()['session_id']}/cognition"
+
+    async def snapshot() -> dict:
+        response = await client.get(path, headers=owner)
+        response.raise_for_status()
+        return response.json()
+
+    initial = await snapshot()
+    assert initial['review_only'] is True
+
+    async def ledger() -> list[dict]:
+        response = await client.get(path + '/events', headers=owner, params={'after': initial['event_cursor']})
+        response.raise_for_status()
+        page = response.json()
+        assert page['has_more'] is False
+        return page['events']
+
+    notes = [
+        {'type': 'discussion_added', 'text': text, 'request_id': str(uuid4()),
+         'expected_revision': initial['revision']}
+        for text in ('Synthetic archive index reviewed.', 'Synthetic restoration checklist reviewed.')
+    ]
+    responses = await asyncio.gather(*(client.post(path, headers=owner, json=note) for note in notes))
+    assert sorted(response.status_code for response in responses) == [200, 409], [r.text for r in responses]
+    winner_index = next(index for index, response in enumerate(responses) if response.status_code == 200)
+    winner, loser = notes[winner_index], notes[1 - winner_index]
+    winner_event, = await ledger()
+    assert winner_event['type'] == 'discussion_added'
+    assert winner_event['correlation_id'] == winner['request_id'] and winner_event['data']['text'] == winner['text']
+    assert winner_event['revision'] == initial['revision'] + 1
+
+    refreshed = await snapshot()
+    assert [item['text'] for item in refreshed['discussion']] == [winner['text']]
+    assert refreshed['revision'] == winner_event['revision']
+    retry = await client.post(path, headers=owner, json={**loser, 'expected_revision': refreshed['revision']})
+    assert retry.status_code == 200, retry.text
+    receipt = retry.json()
+    assert receipt['duplicate'] is False
+    assert receipt['revision'] == refreshed['revision'] + 1
+
+    first, second = await ledger()
+    assert first == winner_event
+    assert {**second, 'duplicate': False} == receipt
+    assert second['type'] == 'discussion_added'
+    assert second['correlation_id'] == loser['request_id'] and second['data']['text'] == loser['text']
+    final = await snapshot()
+    assert final['revision'] == second['revision']
+    assert [item['text'] for item in final['discussion']] == [winner['text'], loser['text']]
+
+
 async def exercise_completion(client: httpx.AsyncClient, owner: dict,
                               complete_in_browser: Callable[[str], Awaitable[None]] | None = None,
                               reopen_in_browser: Callable[[str], Awaitable[None]] | None = None) -> dict:
@@ -379,6 +433,9 @@ async def exercise(url: str, container: str, output: Path, headed: bool, assets:
         }
         state = (await client.get(path, headers=owner)).json()
         assert state['revision'] == revision + 2 and sum(item['text'] == note for item in state['discussion']) == 1
+        await exercise_competing_revision_retry(client, owner)
+        checks['competing_revision_retry_reconciled'] = True
+
         document_text = 'La sauvegarde d’essai date du 3 décembre.\npassword=fixture-document-secret\n'
         document_body = {'name': 'note-archivée.txt', 'language': 'fr', 'text': document_text,
                          'request_id': str(uuid4()), 'expected_revision': state['revision']}
