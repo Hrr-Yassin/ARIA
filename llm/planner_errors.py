@@ -23,7 +23,8 @@ MESSAGES = {
     'validation_budget_exhausted': 'Model validation budget is exhausted.',
     'local_model_request_failed': 'Local model request failed. Check server compatibility and availability.',
     'provider_timeout': 'Model provider timed out.',
-    'rate_limited': 'OpenRouter rate-limited the request. Check model accounting for an unsettled reservation before retrying.',
+    'rate_limited': ('OpenRouter rate-limited the request. The provider returned HTTP 429. '
+                     'Check model accounting for an unsettled reservation before retrying.'),
     'saved_review_privacy_rejected': 'The saved review failed its data-sharing checks. Check the assigned evidence and its redaction.',
     'mission_excerpt_rejected': 'The shared excerpt failed its data-sharing checks. Remove sensitive material and try again.',
     'mission_analysis_stale': 'The mission analysis request changed or has an existing model reservation.',
